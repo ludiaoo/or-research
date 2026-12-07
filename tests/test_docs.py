@@ -18,7 +18,7 @@ SKILL = ROOT / "SKILL.md"
 README = ROOT / "README.md"
 CHANGELOG = ROOT / "CHANGELOG.md"
 REFS = ROOT / "references"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 # 这些路径在运行时才存在（`init` 生成的研究目录内），不是仓库文件
 RUNTIME = {

@@ -9,7 +9,7 @@
 它既是给 Agent 用的工作规程（`SKILL.md` + 22 篇 references），也是一组可独立运行的命令行工具——
 分诊、建模、求解、验解、敏感性、统计、出图都在同一个仓库里，不预设问题领域或求解器。
 
-当前版本 **v1.3.0** ｜ MIT ｜ **95 项离线测试** ｜ 克隆即可用，不需要 `pip install` 这个项目本身。
+当前版本 **v1.4.0** ｜ MIT ｜ **96 项离线测试** ｜ 克隆即可用，不需要 `pip install` 这个项目本身。
 
 ## 它解决什么问题
 
@@ -31,7 +31,18 @@
 ## 30 秒试一下
 
 ```bash
-python scripts/env_check.py                                  # 第 0 步：环境缺什么
+python scripts/env_check.py                 # 第 0 步：环境缺什么
+python examples/e2e/run_demo.py             # 一条命令把 8 道门真跑一遍（约 30 秒）
+```
+
+第二条会依次跑完 `init` → 8 份阶段文档 → 逐道 `pass` → `audit` → 求解 → 独立校验 → 追溯矩阵 → 敏感性，
+**每一步都核对退出码**，任何一步失败整个脚本就失败。跑通时输出「✅ 端到端跑通」。
+示例是一个 4 客户 2 车的分配问题，结论是「最优 85，求解器 / 全枚举 / 独立校验器三方一致；
+车 1 容量低于 6 单则不可行」。完整说明见 [`examples/e2e/README.md`](examples/e2e/README.md)。
+
+想自己动手，从这里开始：
+
+```bash
 python scripts/study.py init demo --root . --idea "次日配送线路优化"
 python scripts/study.py ask 0 --study ./demo                 # 先问，别先做
 python scripts/study.py audit --study ./demo                 # 缺什么工件，逐条列出来
@@ -45,6 +56,7 @@ python scripts/study.py audit --study ./demo                 # 缺什么工件�
 - **八道阶段门**：入口分诊 → 需求与数据契约 → 建模 → 求解 → 解读 → 灵敏度 → 交付；
   `state.json` 是跨会话唯一进度依据，`reopen` 可回退，`audit` 逐阶段盘点工件是否真的存在
   （缺公式、缺下界、缺 gap 表会被点名，不是只看字数的空门禁）。
+- **一条命令跑通的端到端示例**：`examples/e2e/run_demo.py`，8 道门 + 全部工件，30 秒见结果。
 - **可检验的工件**：模型卡（含约束→业务依据的追溯矩阵）、具体可行解、独立校验器、LP 界、
   integrality gap、敏感性曲线。对应脚本：`check_solution.py`（纯标准库）、`sensitivity.py`
   （CSV + SVG + 翻转点，`--refine` 二分定位阈值）、`trace_matrix.py`（查死变量与无出处约束）。
@@ -151,7 +163,9 @@ or-research/
 │  ├─ ORCHESTRATION.md       编排规程：四职责 / 三条旁路 / 回执契约 / 失效规则
 │  └─ modeler|solver|auditor|reporter.md   四个角色契约（输入 / 输出 / 硬禁止）
 ├─ references/               22 篇（含工具手册.md 与 硬红线.md）
-├─ examples/                 合成样例：sample_solution.json → sample_payload.json
+├─ examples/
+│  ├─ e2e/                   端到端示例：run_demo.py 一条命令跑通 8 道门
+│  └─ sample_*.json          高德出图样例：solution → payload
 ├─ tests/
 │  ├─ test_repo.py           9 项仓库级（结构 / 示例 / 凭据 / 脚本帮助）
 │  ├─ test_gates.py          15 项门禁（一句废话必须被拒、不许跨门、LB>z 判红、门记录为空判红）
@@ -266,21 +280,22 @@ JS key 必须公开在页面里，安全性靠域名白名单。没有 JS key �
 | `solver_bench.py` | 依赖 Gurobi 许可证，默认固定 1 线程以保证时间可比 |
 | `orchestrate.py` | 只约束「票据不发摘要」，无法阻止 agent 主动去读工作区其他文件；每门 2 次派发上限 |
 | `trace_matrix.py` | 只判「结构上有没有出处」：死变量、只在目标里、无业务依据；判不了公式写得对不对 |
+| `examples/e2e/` | 示例数据是**合成**的（4 客户 2 车），只用于打通流程；结论不外推，交付物带免责字样 |
 | 高德出图 | 只画定稿解，不做实时导航或轨迹回放；需要自备 key |
 | 零回归基线 | `tests/golden/` 在 Windows + Python 3.13 上生成，跨平台差异需 `REGRESSION_UPDATE=1` 重生成并记录 |
 
 ## 测试与 CI
 
-`tests/` 共 **95 项**，全部离线，不需要 Gurobi 或高德 key：
+`tests/` 共 **96 项**，全部离线，不需要 Gurobi 或高德 key：
 
 | 文件 | 项数 | 守的是什么 |
 |---|---|---|
 | `test_repo.py` | 9 | 目录结构、示例转换、payload 契约、视野计算、凭据零明文、脚本 `--help` |
-| `test_gates.py` | 17 | 门禁真能拦住空工件：一句废话过不了 Stage 2、不能跨门、`LB > z` 判红、决策表空/追溯矩阵缺失或漏行判红 |
+| `test_gates.py` | 18 | 门禁真能拦住空工件：一句废话过不了 Stage 2、不能跨门、`LB > z` 判红、决策表空/追溯矩阵缺失或漏行判红、解释性文字不被误计为约束 |
 | `test_tools.py` | 33 | 校验器与求解器**双实现对撞**、容差正反配对、不可行点不许丢、xlsx 显式报错、翻转点二分定位、追溯矩阵三类问题 |
 | `test_orchestration.py` | 23 | 票据拒收自由文本、canary 正反配对、只读哈希、问句拒收、派发上限、失效判定 |
 | `test_regression.py` | 3 | 零回归：`init/ask/status/decisions/audit/check_solution` 输出与 golden 逐字节一致 |
-| `test_docs.py` | 10 | 引用必须存在、资源索引覆盖、首屏有入口、体积上限、红线 35 条、三处版本号一致 |
+| `test_docs.py` | 14 | 引用必须存在、资源索引覆盖、首屏有入口、体积上限、红线 35 条、三处版本号一致、description ≤1024 字符且保留关键触发词、**端到端示例真能跑通** |
 
 有意改动输出时：`REGRESSION_UPDATE=1 python -m unittest tests.test_regression`，并在 `CHANGELOG.md` 记一笔。
 

@@ -1,0 +1,25 @@
+﻿kind,name,in_obj,used_by,status
+var,y0,是,cap_0 open_c0_0 open_c1_0 open_c2_0 open_c3_0,已覆盖
+var,y1,是,cap_1 open_c0_1 open_c1_1 open_c2_1 open_c3_1,已覆盖
+var,x_c0_0,是,assign_c0 cap_0 open_c0_0,已覆盖
+var,x_c0_1,是,assign_c0 cap_1 open_c0_1,已覆盖
+var,x_c1_0,是,assign_c1 cap_0 open_c1_0,已覆盖
+var,x_c1_1,是,assign_c1 cap_1 open_c1_1,已覆盖
+var,x_c2_0,是,assign_c2 cap_0 open_c2_0,已覆盖
+var,x_c2_1,是,assign_c2 cap_1 open_c2_1,已覆盖
+var,x_c3_0,是,assign_c3 cap_0 open_c3_0,已覆盖
+var,x_c3_1,是,assign_c3 cap_1 open_c3_1,已覆盖
+cons,assign_c0,—,x_c0_0 x_c0_1,客户 c0 必须收到货且只能收一次（漏送=客诉，重复=白跑一趟）
+cons,assign_c1,—,x_c1_0 x_c1_1,客户 c1 必须收到货且只能收一次（漏送=客诉，重复=白跑一趟）
+cons,assign_c2,—,x_c2_0 x_c2_1,客户 c2 必须收到货且只能收一次（漏送=客诉，重复=白跑一趟）
+cons,assign_c3,—,x_c3_0 x_c3_1,客户 c3 必须收到货且只能收一次（漏送=客诉，重复=白跑一趟）
+cons,cap_0,—,x_c0_0 x_c1_0 x_c2_0 x_c3_0 y0,车 0 是 4 米厢货，最多装 8 单，超了装不下
+cons,cap_1,—,x_c0_1 x_c1_1 x_c2_1 x_c3_1 y1,车 1 是 4 米厢货，最多装 8 单，超了装不下
+cons,open_c0_0,—,x_c0_0 y0,车 0 没启用就不可能派去服务客户 c0（派车单上不能出现空车）
+cons,open_c0_1,—,x_c0_1 y1,车 1 没启用就不可能派去服务客户 c0（派车单上不能出现空车）
+cons,open_c1_0,—,x_c1_0 y0,车 0 没启用就不可能派去服务客户 c1（派车单上不能出现空车）
+cons,open_c1_1,—,x_c1_1 y1,车 1 没启用就不可能派去服务客户 c1（派车单上不能出现空车）
+cons,open_c2_0,—,x_c2_0 y0,车 0 没启用就不可能派去服务客户 c2（派车单上不能出现空车）
+cons,open_c2_1,—,x_c2_1 y1,车 1 没启用就不可能派去服务客户 c2（派车单上不能出现空车）
+cons,open_c3_0,—,x_c3_0 y0,车 0 没启用就不可能派去服务客户 c3（派车单上不能出现空车）
+cons,open_c3_1,—,x_c3_1 y1,车 1 没启用就不可能派去服务客户 c3（派车单上不能出现空车）

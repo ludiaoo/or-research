@@ -1,0 +1,8 @@
+﻿param,value,status,obj,bound,gap,nodes,time,sol_hash,binding
+cons.cap_0.terms.y0,-10.0,OPTIMAL,81.0,81.0,0.0,1,0.008,cab2056a8473,"assign_c0,assign_c1,assign_c2,assign_c3,open_c0_0,open_c1_0,open_c2_0,open_c3_1"
+cons.cap_0.terms.y0,-9.0,OPTIMAL,81.0,81.0,0.0,1,0.006,cab2056a8473,"assign_c0,assign_c1,assign_c2,assign_c3,cap_0,open_c0_0,open_c1_0,open_c2_0,open_c3_1"
+cons.cap_0.terms.y0,-8.0,OPTIMAL,85.0,85.0,0.0,0,0.001,162408159ff8,"assign_c0,assign_c1,assign_c2,assign_c3,cap_1,open_c0_1,open_c1_0,open_c2_0,open_c3_1"
+cons.cap_0.terms.y0,-7.0,OPTIMAL,85.0,85.0,0.0,0,0.001,162408159ff8,"assign_c0,assign_c1,assign_c2,assign_c3,cap_1,open_c0_1,open_c1_0,open_c2_0,open_c3_1"
+cons.cap_0.terms.y0,-6.0,OPTIMAL,85.0,85.0,0.0,0,0.001,162408159ff8,"assign_c0,assign_c1,assign_c2,assign_c3,cap_0,cap_1,open_c0_1,open_c1_0,open_c2_0,open_c3_1"
+cons.cap_0.terms.y0,-5.0,INFEASIBLE,,,,0,0.001,,
+cons.cap_0.terms.y0,-4.0,INFEASIBLE,,,,0,0.001,,

@@ -1,0 +1,27 @@
+{
+  "model": "assign_strong",
+  "sense": "min",
+  "solver": "HiGHS (scipy.optimize.milp)",
+  "relaxed": false,
+  "status": "OPTIMAL",
+  "objective": 85.0,
+  "dual_bound": 85.0,
+  "mip_gap": 0.0,
+  "nodes": 0,
+  "runtime": 0.0017684999911580235,
+  "nvars": 10,
+  "ncons": 14,
+  "nnz": 34,
+  "x": {
+    "y0": 1.0,
+    "y1": 1.0,
+    "x_c0_0": 0.0,
+    "x_c0_1": 1.0,
+    "x_c1_0": 1.0,
+    "x_c1_1": 0.0,
+    "x_c2_0": 1.0,
+    "x_c2_1": 0.0,
+    "x_c3_0": 0.0,
+    "x_c3_1": 1.0
+  }
+}

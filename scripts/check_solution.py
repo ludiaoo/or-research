@@ -10,7 +10,8 @@
 输入契约：
     model.json  与 milp_lab.py 同格式：{"name","sense","vars":{名:{type,obj,lb,ub}},
                 "cons":[{"name","terms":{变量:系数},"lb","ub"}]}
-    sol.json    {"vars": {变量: 值}}，obj 可选（给了就与重算比对）
+    sol.json    {"vars": {变量: 值}}，obj 可选（给了就与重算比对）；
+               也接受 milp_lab solve --out 的原样输出 {"x": {...}, "objective": ...}
 
 退出码：0 可行；2 不可行；3 输入格式错误。
 """
@@ -96,9 +97,20 @@ def fmt(v: float) -> str:
 
 
 def check(model: dict, sol: dict, tol: float) -> dict:
-    raw = sol.get("vars", sol)
+    # 认三种解格式，避免「解出来了却喂不进校验器」：
+    #   {"vars": {...}}            本工具的规范写法
+    #   {"x": {...}}               milp_lab solve --out 的原样输出
+    #   {...}                      裸的 {变量: 值}
+    if isinstance(sol.get("vars"), dict):
+        raw = sol["vars"]
+    elif isinstance(sol.get("x"), dict):
+        raw = sol["x"]
+    elif isinstance(sol, dict):
+        raw = sol
+    else:
+        raw = None
     if not isinstance(raw, dict):
-        die("解文件格式应为 {\"vars\": {变量: 值}}")
+        die("解文件格式应为 {\"vars\": {变量: 值}}（也接受 milp_lab 的 {\"x\": ...}）")
     x, unknown = {}, []
     for k, v in raw.items():
         try:
@@ -146,16 +158,18 @@ def check(model: dict, sol: dict, tol: float) -> dict:
                                "detail": f"左端 {fmt(lhs)}，区间 [{fmt(c['lb'])}, {fmt(c['ub'])}]，违反 {viol:.3e}"})
 
     obj = sum(v["obj"] * x.get(v["name"], 0.0) for v in model["vars"])
-    if "obj" in sol and sol["obj"] is not None:
+    # 目标值字段：obj（本工具）/ objective（milp_lab --out）
+    given_raw = sol.get("obj", sol.get("objective"))
+    if given_raw is not None:
         try:
-            given = float(sol["obj"])
+            given = float(given_raw)
             denom = max(1.0, abs(obj))
             if abs(given - obj) / denom > tol:
                 violations.append({"code": "OBJ_MISMATCH", "lhs": obj,
                                    "detail": f"解里写 {fmt(given)}，按模型重算 {fmt(obj)}"
                                              f"（相对差 {abs(given - obj) / denom:.2e}）"})
         except (TypeError, ValueError):
-            die(f"解里的 obj 不是数值：{sol.get('obj')!r}")
+            die(f"解里的 obj 不是数值：{given_raw!r}")
 
     blocking = [v for v in violations if v["code"] != "OBJ_MISMATCH"]
     return {"model": model["name"], "sense": model["sense"],
@@ -183,7 +197,7 @@ def main() -> int:
         epilog="示例：python check_solution.py model.json sol.json --json",
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model", help="模型 JSON（与 milp_lab.py 同格式）")
-    ap.add_argument("solution", help="解 JSON：{\"vars\": {变量: 值}}，obj 可选")
+    ap.add_argument("solution", help="解 JSON：{\"vars\": {变量: 值}} 或 milp_lab 的 {\"x\": ...}")
     ap.add_argument("--tol", type=float, default=1e-6, help="违约容差（默认 1e-6）")
     ap.add_argument("--json", action="store_true", help="输出结构化 JSON")
     args = ap.parse_args()

@@ -28,3 +28,7 @@ examples/*.png
 
 # 编排运行态（票据计数、失效标记）
 .orchestration/
+
+# 端到端示例的参考产物要随仓库分发（证明示例真跑过）；其余 results/ figures/ 仍是生成物
+!examples/e2e/results/
+!examples/e2e/figures/

@@ -983,6 +983,30 @@ def _chk1(text: str, skel: str, route: str) -> list[str]:
     return miss
 
 
+def _cons_items(block: str) -> list[str]:
+    """数出 §5 里真正的「约束条目」行。
+
+    判据：项目符号开头，或 `C<数字>` 后面跟分隔符（`.、：:）)` / 表格竖线），
+    或 `C<数字>` 开头且含关系符号（= ≤ ≥ < > ∑ ∀）。
+
+    为什么不能只判「以 C\\d 开头」：解释性文字（如「C2 与 C3 在整数解上等价，但 LP 松弛
+    强度不同」）也会以 C2 开头，会被误计成第 4 条约束，导致 §9 追溯矩阵被判「漏行」。
+    这是端到端示例实跑时暴露的误伤。
+    """
+    rel = ("=", "≤", "≥", "<", ">", "∑", "\\sum", "∀")
+    out = []
+    for ln in block.splitlines():
+        if re.match(r"^\s*[-*]\s+\S", ln):                      # - C1 ... / * C1 ...
+            out.append(ln)
+        elif re.match(r"^\s*\|\s*C\d", ln):                     # 表格里的 | C1 | ... |
+            out.append(ln)
+        elif re.match(r"^\s*C\d+\s*[.、：:）)]", ln):            # C1. ... / C1：... / C1) ...
+            out.append(ln)
+        elif re.match(r"^\s*C\d+\s+\S", ln) and any(r in ln for r in rel):
+            out.append(ln)                                      # C1 ∑ x = 1
+    return out
+
+
 def _chk2(text: str, skel: str, route: str) -> list[str]:
     miss = []
     s4 = sec(text, "4.")
@@ -991,8 +1015,7 @@ def _chk2(text: str, skel: str, route: str) -> list[str]:
     if not re.search(r"(\\sum|∑|sum)", s4):
         miss.append("§4 目标函数缺求和项")
     s5 = sec(text, "5.")
-    items = [ln for ln in s5.splitlines()
-             if re.match(r"^\s*([-*]\s+\S|C\d|\|\s*C\d)", ln)]
+    items = _cons_items(s5)
     if len(items) < 3:
         miss.append(f"§5 约束不足 3 条（现 {len(items)} 条）")
     if len(_filled_rows(sec(text, "6."), 2)) < 2:
@@ -1002,7 +1025,7 @@ def _chk2(text: str, skel: str, route: str) -> list[str]:
 
     # §9 追溯矩阵：每条约束都要有业务依据与涉及变量（写不出的多半是拍脑袋加的约束）
     trace = _filled_rows(sec(text, "9."), 3)
-    n_cons = len([ln for ln in s5.splitlines() if re.match(r"^\s*([-*]\s+\S|C\d|\|\s*C\d)", ln)])
+    n_cons = len(_cons_items(s5))
     if not trace:
         miss.append("§9 追溯矩阵为空（每条约束要有「业务依据 + 涉及变量」）")
     else:

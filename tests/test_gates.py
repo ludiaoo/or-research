@@ -194,6 +194,24 @@ class TestAudit(unittest.TestCase):
         self.assertEqual(r.returncode, 4, r.stdout)
         self.assertIn("没逐条追溯", r.stdout)
 
+
+    def test_解释性文字不算约束(self) -> None:
+        """「C2 与 C3 在整数解上等价」以 C2 开头，但不是约束条目——不能被数进去。"""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("st", ROOT / "scripts" / "study.py")
+        m = importlib.util.module_from_spec(spec)
+        sys.modules["st"] = m
+        spec.loader.exec_module(m)
+        block = ("- C1 每客户一次：∑ x = 1\n"
+                 "- C2 容量：∑ q·x ≤ Q\n"
+                 "- C3 启用一致：x ≤ y\n"
+                 "C2 与 C3 在整数解上等价，但 LP 松弛强度不同——见 §6。\n")
+        self.assertEqual(len(m._cons_items(block)), 3, "解释性文字被误计成约束了")
+        # 真约束的几种写法必须仍被数到
+        for line in ("- C1 容量", "* C2 容量", "C1. 容量", "C1：容量",
+                     "| C1 | x | 依据 |", "C1 ∑ x = 1"):
+            self.assertEqual(len(m._cons_items(line)), 1, f"漏数了真约束：{line}")
+
     def test_求解器直用路线不判Stage5红(self) -> None:
         s = new_study(self.tmp)
         fill(s, GOOD)
