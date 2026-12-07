@@ -9,7 +9,7 @@
 它既是给 Agent 用的工作规程（`SKILL.md` + 22 篇 references），也是一组可独立运行的命令行工具——
 分诊、建模、求解、验解、敏感性、统计、出图都在同一个仓库里，不预设问题领域或求解器。
 
-当前版本 **v1.2.0** ｜ MIT ｜ **84 项离线测试** ｜ 克隆即可用，不需要 `pip install` 这个项目本身。
+当前版本 **v1.3.0** ｜ MIT ｜ **95 项离线测试** ｜ 克隆即可用，不需要 `pip install` 这个项目本身。
 
 ## 它解决什么问题
 
@@ -45,9 +45,9 @@ python scripts/study.py audit --study ./demo                 # 缺什么工件�
 - **八道阶段门**：入口分诊 → 需求与数据契约 → 建模 → 求解 → 解读 → 灵敏度 → 交付；
   `state.json` 是跨会话唯一进度依据，`reopen` 可回退，`audit` 逐阶段盘点工件是否真的存在
   （缺公式、缺下界、缺 gap 表会被点名，不是只看字数的空门禁）。
-- **可检验的工件**：模型卡、具体可行解、独立校验器、LP 界、integrality gap、敏感性曲线。
-  其中校验器（`check_solution.py`，纯标准库）与敏感性曲线（`sensitivity.py`，出 CSV + SVG + 翻转点）
-  有对应脚本，不是只有模板。
+- **可检验的工件**：模型卡（含约束→业务依据的追溯矩阵）、具体可行解、独立校验器、LP 界、
+  integrality gap、敏感性曲线。对应脚本：`check_solution.py`（纯标准库）、`sensitivity.py`
+  （CSV + SVG + 翻转点，`--refine` 二分定位阈值）、`trace_matrix.py`（查死变量与无出处约束）。
 - **求解器与算法**：MILP（HiGHS / 可选 Gurobi）+ ALNS / SA / TS / GA 四引擎（含故意写错的负对照自测）。
 - **统计纪律**：强制同 `(算例, 种子)` 配对，A/B 独有行必须报，口径混用直接返回非零码。
 - **结果可视化**：高德静态底图 + 可选 JS 层；方案切换、逐条/架次显隐、无人机架次、禁飞区。
@@ -122,7 +122,9 @@ python scripts/expstats.py --help        # gap 表 / 透视表 / 性能剖面
 python scripts/milp_lab.py solve spec.json --solver auto --time-limit 60 --gap 0
 python scripts/check_solution.py model.json sol.json --json          # 验解，不需要求解器
 python scripts/sensitivity.py model.json --sweep "cons.cap_0.ub=10:60:7" \
-    --out results/sens.csv --svg figures/sens.svg                     # 单参数扫描 + 曲线
+    --refine 12 --out results/sens.csv --svg figures/sens.svg          # 扫描 + 二分定位翻转点
+python scripts/trace_matrix.py model.json --rules rules.csv --out results/trace.csv
+                                                                      # 追溯矩阵：死变量 / 无出处约束
 python scripts/solver_bench.py spec.json --threads 1 --repeat 3 --out bench.csv
 
 # 编排（可选）
@@ -161,11 +163,12 @@ or-research/
 │  └─ fixtures/              study_good（8 阶段达标）+ model_small 与 5 个解（对撞用）
 ├─ scripts/
 │  ├─ env_check.py           环境自检（版本 / 依赖 / 许可 / key / 编码）
-│  ├─ study.py               阶段门状态机 + audit 工件断言（32 条 + 门记录）
+│  ├─ study.py               阶段门状态机 + audit 工件断言（33 条 + 门记录）
 │  ├─ data_profile.py        CSV/TSV 客观画像（xlsx 等显式报错，不静默）
 │  ├─ check_solution.py      通用独立校验器（纯标准库，不调求解器）
 │  ├─ milp_lab.py            MILP 求解 / 松弛 / 强弱对比 / 解校验
-│  ├─ sensitivity.py         单参数扫描 → CSV + SVG 曲线 + 翻转点
+│  ├─ sensitivity.py         单参数扫描 → CSV + SVG 曲线 + 翻转点（--refine 细化）
+│  ├─ trace_matrix.py        变量↔约束↔目标↔业务依据（查死变量、无出处约束）
 │  ├─ solver_bench.py        Gurobi 参数档案对比
 │  ├─ expstats.py            gap 表 / 透视表 / 性能剖面
 │  ├─ paired_stats.py        配对符号检验
@@ -257,23 +260,24 @@ JS key 必须公开在页面里，安全性靠域名白名单。没有 JS key �
 | CP-SAT / OR-Tools | 有建模对照表，但不在依赖内 |
 | 遗传算法 | 完整实现，弱于 ALNS/TS 属方法特性，选型前看 `references/算法手册.md` |
 | `audit` | 只做结构 + 数值 + 大小关系断言，不做语义正确性——数字自洽但建模错误的模型卡仍会通过 |
-| `sensitivity.py` | 一次只扫一个参数；翻转点是启发式（结构指纹 / 斜率 3× 中位 / 状态切换），退化模型会标 `degenerate`，仍可能漏报 |
+| `sensitivity.py` | 一次只扫一个参数；翻转点靠四类信号（结构指纹 / 斜率 3× 中位 / 状态切换 / 约束活跃集），`--refine N` 可二分定位阈值（N=12 精度约步长/4096）；仍不保证零漏报，报告会给分辨率 |
 | `check_solution.py` | 只认 `milp_lab` 那种模型格式；自定义数据结构需先转 JSON |
 | `data_profile.py` | 只读文本表格（CSV/TSV）；xlsx/json/parquet 显式报错，**不会**静默读成 0 行 |
 | `solver_bench.py` | 依赖 Gurobi 许可证，默认固定 1 线程以保证时间可比 |
 | `orchestrate.py` | 只约束「票据不发摘要」，无法阻止 agent 主动去读工作区其他文件；每门 2 次派发上限 |
+| `trace_matrix.py` | 只判「结构上有没有出处」：死变量、只在目标里、无业务依据；判不了公式写得对不对 |
 | 高德出图 | 只画定稿解，不做实时导航或轨迹回放；需要自备 key |
 | 零回归基线 | `tests/golden/` 在 Windows + Python 3.13 上生成，跨平台差异需 `REGRESSION_UPDATE=1` 重生成并记录 |
 
 ## 测试与 CI
 
-`tests/` 共 **84 项**，全部离线，不需要 Gurobi 或高德 key：
+`tests/` 共 **95 项**，全部离线，不需要 Gurobi 或高德 key：
 
 | 文件 | 项数 | 守的是什么 |
 |---|---|---|
 | `test_repo.py` | 9 | 目录结构、示例转换、payload 契约、视野计算、凭据零明文、脚本 `--help` |
-| `test_gates.py` | 15 | 门禁真能拦住空工件：一句废话过不了 Stage 2、`pass 7 --force` 不能跨门、`LB > z` 判红、决策表空判红 |
-| `test_tools.py` | 24 | 校验器与求解器**双实现对撞**（6 解结论一致）、容差正反配对、不可行点不许丢、xlsx 显式报错 |
+| `test_gates.py` | 17 | 门禁真能拦住空工件：一句废话过不了 Stage 2、不能跨门、`LB > z` 判红、决策表空/追溯矩阵缺失或漏行判红 |
+| `test_tools.py` | 33 | 校验器与求解器**双实现对撞**、容差正反配对、不可行点不许丢、xlsx 显式报错、翻转点二分定位、追溯矩阵三类问题 |
 | `test_orchestration.py` | 23 | 票据拒收自由文本、canary 正反配对、只读哈希、问句拒收、派发上限、失效判定 |
 | `test_regression.py` | 3 | 零回归：`init/ask/status/decisions/audit/check_solution` 输出与 golden 逐字节一致 |
 | `test_docs.py` | 10 | 引用必须存在、资源索引覆盖、首屏有入口、体积上限、红线 35 条、三处版本号一致 |

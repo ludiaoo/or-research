@@ -24,6 +24,7 @@ MODEL = FIX / "model_small.json"
 CHECK = SCRIPTS / "check_solution.py"
 SENS = SCRIPTS / "sensitivity.py"
 PROF = SCRIPTS / "data_profile.py"
+TRACE = SCRIPTS / "trace_matrix.py"
 MILP = SCRIPTS / "milp_lab.py"
 FEASIBLE = {"y0": 1, "y1": 0, "x00": 1, "x01": 1, "x10": 0, "x11": 0}
 
@@ -154,7 +155,7 @@ class TestSensitivity(unittest.TestCase):
         rows = self.read_csv(csvp)
         self.assertEqual(len(rows), 9)
         self.assertEqual(list(rows[0]), ["param", "value", "status", "obj", "bound",
-                                         "gap", "nodes", "time", "sol_hash"])
+                                         "gap", "nodes", "time", "sol_hash", "binding"])
         self.assertTrue(all(x["status"] == "OPTIMAL" for x in rows), rows)
         self.assertTrue(all(x["obj"] for x in rows))
         self.assertTrue(svg.exists())
@@ -215,6 +216,128 @@ class TestSensitivity(unittest.TestCase):
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
         self.assertIn("scipy", (r.stdout + r.stderr).lower())
         self.assertNotIn("Traceback", r.stderr)
+
+
+class TestSensitivityRefine(unittest.TestCase):
+    """翻转点细化：粗扫只能报区间，二分后要能定位到小数阈值。"""
+
+    FLIP = FIX / "model_flip.json"   # x10 成本 3.7 → 阈值恰在 c=3.7
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            import numpy  # noqa: F401
+            import scipy  # noqa: F401
+        except ImportError as e:
+            raise unittest.SkipTest(f"缺 numpy/scipy：{e}")
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+
+    def run_sens(self, *extra: str) -> tuple[subprocess.CompletedProcess, Path]:
+        csvp = self.tmp / "s.csv"
+        r = run(SENS, str(self.FLIP), "--sweep", "vars.x00.obj=3:4:3",
+                "--out", str(csvp), "--svg", str(self.tmp / "s.svg"), *extra)
+        return r, csvp
+
+    def test_粗扫只能报区间(self) -> None:
+        r, _ = self.run_sens()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("粗扫区间 [3.5, 4]", r.stdout)
+        self.assertNotIn("细化后", r.stdout)
+        self.assertFalse((self.tmp / "s_flips.csv").exists())
+
+    def test_细化能把阈值收到小数(self) -> None:
+        r, csvp = self.run_sens("--refine", "12")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        flip_csv = self.tmp / "s_flips.csv"
+        self.assertTrue(flip_csv.exists(), "细化结果应落盘")
+        with flip_csv.open(encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertEqual(len(rows), 1)
+        lo, hi = float(rows[0]["lo"]), float(rows[0]["hi"])
+        self.assertLessEqual(lo, 3.7, f"阈值 3.7 应在区间内，实为 [{lo}, {hi}]")
+        self.assertGreaterEqual(hi, 3.7, f"阈值 3.7 应在区间内，实为 [{lo}, {hi}]")
+        self.assertLessEqual(hi - lo, 0.01, "12 次二分后精度应优于 0.01")
+        self.assertEqual(rows[0]["left"], "OPTIMAL")
+        self.assertEqual(rows[0]["right"], "OPTIMAL")
+
+    def test_无翻转时给分辨率而不是假装零风险(self) -> None:
+        csvp = self.tmp / "n.csv"
+        r = run(SENS, str(self.FLIP), "--sweep", "vars.x00.obj=3:3.2:2",
+                "--out", str(csvp), "--svg", str(self.tmp / "n.svg"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("分辨率", r.stdout)
+        self.assertIn("可能漏掉", r.stdout)
+
+    def test_活跃集列非空(self) -> None:
+        r, csvp = self.run_sens()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with csvp.open(encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertTrue(all(x["binding"] for x in rows), "每点都应记录咬住的约束")
+        self.assertIn("assign_0", rows[0]["binding"])
+
+
+class TestTraceMatrix(unittest.TestCase):
+    """追溯矩阵：死变量 / 只在目标里 / 无业务依据，三类都要报出来。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self.spec = json.loads(MODEL.read_text(encoding="utf-8"))
+
+    def write_spec(self, spec: dict, name: str = "m.json") -> Path:
+        p = self.tmp / name
+        p.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+        return p
+
+    def write_rules(self, pairs: dict[str, str]) -> Path:
+        p = self.tmp / "rules.csv"
+        lines = ["constraint,rule"] + [f"{k},{v}" for k, v in pairs.items()]
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return p
+
+    def all_rules(self) -> dict[str, str]:
+        return {c: "有业务依据" for c in ("assign_0", "assign_1", "cap_0", "cap_1")}
+
+    def test_带业务依据时全绿(self) -> None:
+        r = run(TRACE, str(MODEL), "--rules", str(self.write_rules(self.all_rules())))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("全部覆盖", r.stdout)
+        self.assertIn("| cap_0 |", r.stdout)
+
+    def test_缺业务依据要报(self) -> None:
+        r = run(TRACE, str(MODEL), "--check")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("没有业务依据的约束 4 条", r.stdout)
+
+    def test_死变量要报(self) -> None:
+        spec = json.loads(json.dumps(self.spec))
+        spec["vars"]["ghost"] = {"type": "cont", "obj": 0.0, "lb": 0, "ub": 1}
+        r = run(TRACE, str(self.write_spec(spec)), "--rules", str(self.write_rules(self.all_rules())))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("死变量", r.stdout)
+        self.assertIn("ghost", r.stdout)
+
+    def test_只在目标里要报(self) -> None:
+        spec = json.loads(json.dumps(self.spec))
+        spec["vars"]["only_obj"] = {"type": "cont", "obj": 1.0, "lb": 0, "ub": 5}
+        r = run(TRACE, str(self.write_spec(spec)), "--rules", str(self.write_rules(self.all_rules())))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("只在目标里", r.stdout)
+
+    def test_输出CSV覆盖变量与约束(self) -> None:
+        out = self.tmp / "trace.csv"
+        r = run(TRACE, str(MODEL), "--rules", str(self.write_rules(self.all_rules())), "--out", str(out))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with out.open(encoding="utf-8-sig", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        self.assertEqual(len(rows), 6 + 4, "应覆盖 6 变量 + 4 约束")
+        self.assertEqual({r["kind"] for r in rows}, {"var", "cons"})
 
 
 class TestDataProfileInput(unittest.TestCase):

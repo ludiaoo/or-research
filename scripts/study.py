@@ -384,6 +384,15 @@ $$
 - 可行域结构（是否全幺模、多面体维度、极点多解风险）：
 - 有效不等式 / 加强约束：
 - 与松弛的关系（LP 是否可能给整数解）：
+
+## 9. 追溯矩阵（约束 → 业务依据 → 涉及变量）
+
+> 每条约束一行。业务依据写「谁在什么情况下不能用」——写不出业务依据的约束，多半是拍脑袋加的。
+> 可用 `python scripts/trace_matrix.py model.json --rules rules.csv` 生成，或 `--check` 自检死变量。
+
+| 约束 | 涉及变量 | 业务依据 |
+|---|---|---|
+|  |  |  |
 """,
         "checks": [
             "集合 / 参数 / 变量 / 目标 / 约束齐备，量纲一致",
@@ -990,6 +999,19 @@ def _chk2(text: str, skel: str, route: str) -> list[str]:
         miss.append("§6 formulation 对照不足 2 行（要两套写法 + LP 界）")
     if not _has_num_near(text, "LP", 120):
         miss.append("§6/§8 无 LP 松弛实测数值")
+
+    # §9 追溯矩阵：每条约束都要有业务依据与涉及变量（写不出的多半是拍脑袋加的约束）
+    trace = _filled_rows(sec(text, "9."), 3)
+    n_cons = len([ln for ln in s5.splitlines() if re.match(r"^\s*([-*]\s+\S|C\d|\|\s*C\d)", ln)])
+    if not trace:
+        miss.append("§9 追溯矩阵为空（每条约束要有「业务依据 + 涉及变量」）")
+    else:
+        if n_cons and len(trace) < n_cons:
+            miss.append(f"§9 追溯矩阵只有 {len(trace)} 行，§5 有 {n_cons} 条约束——没逐条追溯")
+        vague = [r[0] for r in trace
+                 if not r[2] or any(w in r[2] for w in ("待填", "TODO", "待补", "—", "-"))]
+        if vague:
+            miss.append("§9 有约束的业务依据是空的/占位：" + "、".join(vague[:3]))
     if re.search(r"(Big-?M|大\s?M)", text):
         if not (_has_num_near(text, "Big-M", 40) or _has_num_near(text, "大 M", 40)
                 or "无 Big-M" in text or "无大 M" in text):

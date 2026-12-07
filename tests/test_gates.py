@@ -164,6 +164,36 @@ class TestAudit(unittest.TestCase):
         r = run("audit", "--study", str(s), "--stage", "2", "--strict")
         self.assertEqual(r.returncode, 0, r.stdout)
 
+
+    def test_缺追溯矩阵必须判红(self) -> None:
+        s = new_study(self.tmp)
+        fill(s, GOOD)
+        p = s / "02_模型卡.md"
+        t = p.read_text(encoding="utf-8")
+        head = t.split("## 9. 追溯矩阵", 1)[0]
+        tail = t.split("## 本阶段决策与思路", 1)[1]
+        p.write_text(head + "## 本阶段决策与思路" + tail, encoding="utf-8")
+        r = run("audit", "--study", str(s), "--stage", "2", "--strict")
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertIn("§9", r.stdout)
+
+    def test_追溯矩阵漏行必须判红(self) -> None:
+        s = new_study(self.tmp)
+        fill(s, GOOD)
+        p = s / "02_模型卡.md"
+        lines = p.read_text(encoding="utf-8").splitlines()
+        out, kept = [], 0
+        for ln in lines:
+            if ln.startswith("| C") and kept >= 2:
+                continue
+            if ln.startswith("| C"):
+                kept += 1
+            out.append(ln)
+        p.write_text("\n".join(out) + "\n", encoding="utf-8")
+        r = run("audit", "--study", str(s), "--stage", "2", "--strict")
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertIn("没逐条追溯", r.stdout)
+
     def test_求解器直用路线不判Stage5红(self) -> None:
         s = new_study(self.tmp)
         fill(s, GOOD)

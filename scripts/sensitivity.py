@@ -37,7 +37,8 @@ if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
         pass
 
 EXIT_OK, EXIT_BAD, EXIT_INPUT = 0, 2, 3
-COLUMNS = ["param", "value", "status", "obj", "bound", "gap", "nodes", "time", "sol_hash"]
+COLUMNS = ["param", "value", "status", "obj", "bound", "gap", "nodes", "time",
+           "sol_hash", "binding"]
 
 
 def fail(msg: str) -> "NoReturn":  # noqa: F821
@@ -133,30 +134,79 @@ def sol_hash(x: dict) -> str:
     return hashlib.md5(repr(support).encode("utf-8")).hexdigest()[:12]
 
 
+def binding_set(m, x: dict, tol: float = 1e-6) -> list[str]:
+    """当前解下咬住的约束（左端贴住某一侧界）。用于发现「解不变但约束开始咬人」的隐性翻转。"""
+    out = []
+    for c in m.cons:
+        if not x:
+            break
+        lhs = sum(coef * float(x.get(m.names[j], 0.0)) for j, coef in c["idx"].items())
+        if math.isfinite(c["ub"]) and abs(lhs - c["ub"]) <= tol:
+            out.append(c["name"])
+        elif math.isfinite(c["lb"]) and abs(lhs - c["lb"]) <= tol:
+            out.append(c["name"])
+    return sorted(out)
+
+
+def solve_one(spec: dict, addr: str, v: float, time_limit: float, gap: float, lab) -> dict:
+    one = copy.deepcopy(spec)
+    set_param(one, addr, v, addresses(spec))
+    m = lab.Model(one)
+    try:
+        r = lab.solve(m, "auto", False, time_limit, gap)
+    except SystemExit as e:
+        raise SystemExit(e.code if isinstance(e.code, int) else EXIT_INPUT)
+    obj = r.get("objective")
+    x = r.get("x") or {}
+    return {
+        "param": addr,
+        "value": round(float(v), 8),
+        "status": r.get("status") or "OTHER",
+        "obj": None if obj is None else round(float(obj), 6),
+        "bound": r.get("dual_bound"),
+        "gap": r.get("mip_gap"),
+        "nodes": r.get("nodes"),
+        "time": round(float(r.get("runtime") or 0.0), 3),
+        "sol_hash": sol_hash(x),
+        "binding": ",".join(binding_set(m, x)),
+    }
+
+
 def scan(spec: dict, addr: str, values: list[float], time_limit: float,
          gap: float, lab) -> list[dict]:
-    rows = []
-    for v in values:
-        one = copy.deepcopy(spec)
-        set_param(one, addr, v, addresses(spec))
-        m = lab.Model(one)
-        try:
-            r = lab.solve(m, "auto", False, time_limit, gap)
-        except SystemExit as e:
-            raise SystemExit(e.code if isinstance(e.code, int) else EXIT_INPUT)
-        obj = r.get("objective")
-        rows.append({
-            "param": addr,
-            "value": round(v, 6),
-            "status": r.get("status") or "OTHER",
-            "obj": None if obj is None else round(float(obj), 6),
-            "bound": r.get("dual_bound"),
-            "gap": r.get("mip_gap"),
-            "nodes": r.get("nodes"),
-            "time": round(float(r.get("runtime") or 0.0), 3),
-            "sol_hash": sol_hash(r.get("x") or {}),
-        })
-    return rows
+    return [solve_one(spec, addr, v, time_limit, gap, lab) for v in values]
+
+
+def refine(spec: dict, addr: str, flip: dict, steps: int, time_limit: float,
+           gap: float, lab) -> dict | None:
+    """在相邻两点之间二分，把翻转阈值收到 [lo, hi]。
+
+    结构/状态翻转是阶跃的，二分是精确有效的（O(log) 次求解）。
+    返回 {"param","lo","hi","precision","left","right"}；无法判定时返回 None。
+    """
+    a, b = flip["between"]
+    left = solve_one(spec, addr, a, time_limit, gap, lab)
+    right = solve_one(spec, addr, b, time_limit, gap, lab)
+
+    def sig(row: dict) -> tuple:
+        return (row["status"], row["sol_hash"])
+
+    if sig(left) == sig(right):
+        return None
+    lo, hi = float(a), float(b)
+    lo_row = left
+    for _ in range(max(1, steps)):
+        mid = (lo + hi) / 2
+        if abs(hi - lo) <= 1e-9:
+            break
+        row = solve_one(spec, addr, mid, time_limit, gap, lab)
+        if sig(row) == sig(lo_row):
+            lo = mid
+        else:
+            hi = mid
+    return {"param": addr, "lo": round(lo, 8), "hi": round(hi, 8),
+            "precision": round(hi - lo, 10),
+            "left": lo_row["status"], "right": right["status"]}
 
 
 # ---------------------------------------------------------------- 翻转点
@@ -189,6 +239,9 @@ def detect_flips(rows: list[dict]) -> list[dict]:
             dv = b["value"] - a["value"]
             if abs(dv) > 1e-12 and abs((b["obj"] - a["obj"]) / dv) > 3 * med:
                 kinds.append("slope")
+        if not kinds and a["status"] == b["status"] == "OPTIMAL" \
+                and a.get("binding", "") != b.get("binding", ""):
+            kinds.append("binding")
         if kinds:
             flips.append({"between": [a["value"], b["value"]], "at": b["value"], "kind": kinds})
     return flips
@@ -293,11 +346,13 @@ def write_svg(path: Path, rows: list[dict], flips: list[dict], param: str) -> No
 
     marks = ""
     for f in flips:
-        x = X(f["at"])
+        at = f.get("narrow_mid", f["at"])
+        x = X(at)
         marks += (f'<line x1="{x:.1f}" y1="{T}" x2="{x:.1f}" y2="{B}" stroke="#D85A30" '
                   f'stroke-width="0.8" stroke-dasharray="4 3"/>'
                   f'<text x="{x:.1f}" y="{T - 6}" text-anchor="middle" font-size="10" '
-                  f'fill="#993C1D" font-family="system-ui,sans-serif">flip@{f["at"]:g}</text>')
+                  f'fill="#993C1D" font-family="system-ui,sans-serif">'
+                  f'flip@{f.get("narrow_label", format(f["at"], "g"))}</text>')
     infeas = [r for r in rows if r["status"] != "OPTIMAL" and r["obj"] is None]
     note = ""
     if infeas:
@@ -320,6 +375,8 @@ def main() -> int:
     ap.add_argument("--svg", default=None, help="SVG 输出路径（默认 figures/sens_<参数>.svg）")
     ap.add_argument("--time-limit", type=float, default=30.0, help="单点时限（秒，默认 30）")
     ap.add_argument("--gap", type=float, default=1e-4, help="单点 gap 目标（默认 1e-4）")
+    ap.add_argument("--refine", type=int, default=0, metavar="N",
+                    help="对检出的翻转点做 N 次二分细化（默认 0=不细化）；N=12 可把精度收到步长的 1/4096")
     args = ap.parse_args()
 
     p = Path(args.model)
@@ -337,25 +394,54 @@ def main() -> int:
     rows = scan(spec, addr, values, args.time_limit, args.gap, lab)
     flips = detect_flips(rows)
 
+    # 细化：对检出的翻转做二分，把阈值区间收到可报的精度
+    refined = []
+    if args.refine > 0 and flips:
+        for f in flips:
+            r = refine(spec, addr, f, args.refine, args.time_limit, args.gap, lab)
+            if r:
+                refined.append(r)
+                lo, hi = r["lo"], r["hi"]
+                f["narrow"] = [lo, hi]
+                f["narrow_mid"] = (lo + hi) / 2
+                f["narrow_label"] = f"{lo:.4g}~{hi:.4g}"
+
     safe = addr.replace(".", "_")
     csv_path = Path(args.out) if args.out else Path("results") / f"sens_{safe}.csv"
     svg_path = Path(args.svg) if args.svg else Path("figures") / f"sens_{safe}.svg"
+    flip_path = csv_path.with_name(csv_path.stem + "_flips.csv")
     write_csv(csv_path, rows)
+    if refined:
+        flip_path.parent.mkdir(parents=True, exist_ok=True)
+        with flip_path.open("w", encoding="utf-8-sig", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=["param", "lo", "hi", "precision", "left", "right"])
+            w.writeheader()
+            for r in refined:
+                w.writerow(r)
     write_svg(svg_path, rows, flips, addr)
 
     ok = [r for r in rows if r["obj"] is not None]
-    print(f"扫描：{addr}　{len(rows)} 点　可行 {len(ok)} / 不可行 {len(rows) - len(ok)}")
+    step = (max(values) - min(values)) / (len(values) - 1) if len(values) > 1 else 0.0
+    print(f"扫描：{addr}　{len(rows)} 点　步长 {step:g}　可行 {len(ok)} / 不可行 {len(rows) - len(ok)}")
     if ok:
         vals = [r["obj"] for r in ok]
         print(f"目标值：{min(vals):g} ~ {max(vals):g}")
     if flips:
-        print(f"翻转点 {len(flips)} 个（启发式：结构 / 斜率 ×3 / 状态切换）：")
+        print(f"翻转点 {len(flips)} 个（结构 / 斜率×3 / 状态 / 活跃集）：")
         for f in flips:
             lo, hi = f["between"]
-            print(f" · {f['at']:g}　{'+'.join(f['kind'])}　区间 [{lo:g}, {hi:g}]")
+            extra = ""
+            if f.get("narrow"):
+                extra = (f"　细化后 [{f['narrow'][0]:.6g}, {f['narrow'][1]:.6g}]"
+                     f"（精度 {f['narrow'][1] - f['narrow'][0]:.2g}）")
+            print(f" · {f['at']:g}　{'+'.join(f['kind'])}　粗扫区间 [{lo:g}, {hi:g}]{extra}")
     else:
-        print("翻转点：0 个（扫描区间内结构未变）")
+        print(f"翻转点：0 个（分辨率 = 步长 {step:g}；窄于步长的翻转可能漏掉，可加 --refine 复核）")
+    if args.refine > 0 and flips and not refined:
+        print("⚠️  细化未产生结果（相邻两点签名相同），翻转可能来自斜率规则而非结构变化")
     print(f"CSV → {csv_path}")
+    if refined:
+        print(f"翻转点明细 → {flip_path}")
     print(f"SVG → {svg_path}")
     if not ok:
         print("⚠️  全部扫描点不可行：曲线为空，请检查区间是否落在可行域外。")
