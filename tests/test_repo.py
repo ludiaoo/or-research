@@ -29,7 +29,7 @@ def _load(name: str, rel: str):
 class TestStructure(unittest.TestCase):
     def test_参考文档齐全(self) -> None:
         files = sorted(p.name for p in (ROOT / "references").glob("*.md"))
-        self.assertEqual(len(files), 20, files)
+        self.assertEqual(len(files), 22, files)  # R5 迁出 工具手册/硬红线 两篇
 
     def test_入口与模块文件存在(self) -> None:
         for rel in (

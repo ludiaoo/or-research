@@ -1,0 +1,69 @@
+{
+  "study": "<STUDY>",
+  "route": "（未采集）",
+  "ok": true,
+  "stages": [
+    {
+      "idx": 0,
+      "name": "问题界定与需求澄清",
+      "ok": true,
+      "skipped": false,
+      "missing": []
+    },
+    {
+      "idx": 1,
+      "name": "可行解与校验器",
+      "ok": true,
+      "skipped": false,
+      "missing": []
+    },
+    {
+      "idx": 2,
+      "name": "数学模型",
+      "ok": true,
+      "skipped": false,
+      "missing": []
+    },
+    {
+      "idx": 3,
+      "name": "数据与基线",
+      "ok": true,
+      "skipped": false,
+      "missing": []
+    },
+    {
+      "idx": 4,
+      "name": "精确求解与可信度",
+      "ok": true,
+      "skipped": false,
+      "missing": []
+    },
+    {
+      "idx": 5,
+      "name": "算法设计",
+      "ok": false,
+      "skipped": true,
+      "missing": [
+        "M1 未采集，按宽松模式跳过（先补 Stage 0 的 M1）"
+      ]
+    },
+    {
+      "idx": 6,
+      "name": "结果验证与灵敏度",
+      "ok": false,
+      "skipped": true,
+      "missing": [
+        "M1 未采集，按宽松模式跳过（先补 Stage 0 的 M1）"
+      ]
+    },
+    {
+      "idx": 7,
+      "name": "方案交付与结论",
+      "ok": true,
+      "skipped": false,
+      "missing": []
+    }
+  ]
+}
+
+--- exit=0

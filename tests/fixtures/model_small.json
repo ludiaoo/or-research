@@ -1,0 +1,18 @@
+{
+  "name": "fl2",
+  "sense": "min",
+  "vars": {
+    "y0":  {"type": "bin",  "obj": 4.0},
+    "y1":  {"type": "bin",  "obj": 5.0},
+    "x00": {"type": "cont", "obj": 1.0, "lb": 0, "ub": 1},
+    "x01": {"type": "cont", "obj": 2.0, "lb": 0, "ub": 1},
+    "x10": {"type": "cont", "obj": 3.0, "lb": 0, "ub": 1},
+    "x11": {"type": "cont", "obj": 1.0, "lb": 0, "ub": 1}
+  },
+  "cons": [
+    {"name": "assign_0", "terms": {"x00": 1, "x10": 1}, "lb": 1, "ub": 1},
+    {"name": "assign_1", "terms": {"x01": 1, "x11": 1}, "lb": 1, "ub": 1},
+    {"name": "cap_0", "terms": {"x00": 1, "x01": 1, "y0": -2}, "ub": 0},
+    {"name": "cap_1", "terms": {"x10": 1, "x11": 1, "y1": -2}, "ub": 0}
+  ]
+}

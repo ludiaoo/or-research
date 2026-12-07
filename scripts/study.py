@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -887,6 +888,261 @@ def _route_of(state: dict) -> str:
     return ""
 
 
+# ---------------------------------------------------------------- 阶段工件断言
+# audit 与 pass 共用这一份。断言只做三件事：结构块存在、数值可解析、大小关系成立；
+# 不做语义正确性判断（公式对不对、约束全不全，静态检查看不出来，别假装看得出来）。
+# 取向：宁可漏报，不可误报 —— 合法但写法不标准的文档不得被判红。
+
+def _norm(cell: str) -> str:
+    return cell.strip().strip("*_`\u3000 ")
+
+
+def sec(text: str, prefix: str) -> str:
+    """取以 `## <prefix>` 开头的二级标题到下一个二级标题之间的正文；找不到返回空串。"""
+    out, on = [], False
+    for ln in text.splitlines():
+        if ln.startswith("## "):
+            if on:
+                break
+            if ln[3:].strip().startswith(prefix):
+                on = True
+                continue
+        if on:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def rows(block: str) -> list[list[str]]:
+    """取 markdown 表格的数据行（去掉表头与分隔线），单元格已剥格式符。"""
+    lines = [ln for ln in block.splitlines()
+             if ln.strip().startswith("|") and not set(ln.strip()) <= set("|-: ")]
+    body = [[_norm(c) for c in ln.strip().strip("|").split("|")] for ln in lines]
+    return body[1:] if body else []
+
+
+def _filled_rows(block: str, need: int = 2) -> list[list[str]]:
+    return [r for r in rows(block) if len([c for c in r if c]) >= need]
+
+
+def _has_num_near(text: str, marker: str, window: int = 80) -> bool:
+    for m in re.finditer(re.escape(marker), text):
+        if re.search(r"\d", text[m.start(): m.start() + window]):
+            return True
+    return False
+
+
+def _num_after(text: str, pattern: str) -> float | None:
+    m = re.search(pattern, text)
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except (TypeError, ValueError):
+        return None
+
+
+def _chk0(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    c6, s6 = sec(text, "0.6"), sec(skel, "0.6")
+    src_words = ("文件", "路径", "DOI", "doi", "URL", "http", "数据库", "论文",
+                 "附表", "仓库", "接口", "CSV", "csv", "表")
+    if not c6.strip() or c6.strip() == s6.strip() or not any(w in c6 for w in src_words):
+        miss.append("§0.6 数据契约未填（来源 / 参考值 / 处理权 / 使用边界）")
+    if not _filled_rows(sec(text, "0.7"), 3):
+        miss.append("§0.7 数据底账无数据行（要文件名 + 行×列）")
+    one = " ".join(sec(text, "1.").split())
+    keys = ("约束", "目标", "谁", "决策", "成本", "里程", "时效", "产能", "优化", "排")
+    if len(one) < 20 or not any(k in one for k in keys):
+        miss.append("§1 一句话问题陈述不足 20 字，或缺「约束 / 目标 / 给谁用」")
+    return miss
+
+
+def _chk1(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    s1 = sec(text, "1.")
+    if len(s1.strip()) < 40 or not re.search(r"\d", s1):
+        miss.append("§1 无具体可行解（要写到目标值/里程这类数字）")
+    s2 = sec(text, "2.")
+    if "```" not in s2 and "def validate" not in s2:
+        miss.append("§2 无校验器（缺代码块或 def validate）")
+    if len(_filled_rows(sec(text, "3."), 2)) < 2 and \
+       len([ln for ln in sec(text, "3.").splitlines() if ln.strip().startswith(("-", "*"))]) < 2:
+        miss.append("§3 违约码清单不足 2 条")
+    s4 = sec(text, "4.")
+    if not s4.strip() or not any(k in s4 for k in ("拒", "不可行", "违约", "失败", "反例")):
+        miss.append("§4 无反例测试记录（要写清什么输入被拒）")
+    return miss
+
+
+def _chk2(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    s4 = sec(text, "4.")
+    if not re.search(r"(\\min|\\max|min\s|max\s|最小化|最大化)", s4):
+        miss.append("§4 目标函数缺 min/max")
+    if not re.search(r"(\\sum|∑|sum)", s4):
+        miss.append("§4 目标函数缺求和项")
+    s5 = sec(text, "5.")
+    items = [ln for ln in s5.splitlines()
+             if re.match(r"^\s*([-*]\s+\S|C\d|\|\s*C\d)", ln)]
+    if len(items) < 3:
+        miss.append(f"§5 约束不足 3 条（现 {len(items)} 条）")
+    if len(_filled_rows(sec(text, "6."), 2)) < 2:
+        miss.append("§6 formulation 对照不足 2 行（要两套写法 + LP 界）")
+    if not _has_num_near(text, "LP", 120):
+        miss.append("§6/§8 无 LP 松弛实测数值")
+    if re.search(r"(Big-?M|大\s?M)", text):
+        if not (_has_num_near(text, "Big-M", 40) or _has_num_near(text, "大 M", 40)
+                or "无 Big-M" in text or "无大 M" in text):
+            miss.append("Big-M 未给数值，也未声明「无 Big-M」")
+    else:
+        miss.append("未声明 Big-M 取值")
+    return miss
+
+
+def _chk3(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    s1 = sec(text, "1.")
+    low = s1.lower()
+    if len(s1.strip()) < 15 or not any(k in low for k in
+                                      ("文件", "路径", "http", "doi", "csv", "表", "仓库", "数据集")):
+        miss.append("§1 算例来源未写清（文件/路径/DOI/表号）")
+    if len(_filled_rows(sec(text, "3."), 2)) < 2:
+        miss.append("§3 规模分档不足 2 档")
+    s5 = sec(text, "5.")
+    if not any(k in s5 for k in ("OPT", "BKS", "LB", "下界", "最优值", "无参考", "无官方")):
+        miss.append("§5 未标参考值类型（OPT / BKS / LB / 无）")
+    s6 = sec(text, "6.")
+    if not (re.search(r"\d", s6) and any(k in s6 for k in ("秒", "时限", "分钟", "小时", "s ", " h"))):
+        miss.append("§6 缺时限或硬件口径")
+    return miss
+
+
+def _chk4(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    s3 = sec(text, "3.")
+    if not re.search(r"\d", s3):
+        miss.append("§3 下界无具体数值")
+    lb = _num_after(text, r"LB\s*[=:：≈]\s*([0-9]+(?:\.[0-9]+)?)")
+    z = _num_after(text, r"(?<![A-Za-z])z(?:_?IP)?\s*[=:：]\s*([0-9]+(?:\.[0-9]+)?)")
+    if lb is None:
+        miss.append("未声明 LB 数值")
+    if z is None:
+        miss.append("未声明 z（或 z_IP）数值")
+    if lb is not None and z is not None and lb > z + 1e-6:
+        miss.append(f"下界不合法：LB={lb} > z={z}（应为 LB ≤ z_IP）")
+    s2 = sec(text, "2.")
+    low = s2.lower()
+    if not any(k in low for k in ("time_limit", "time-limit", "时限")):
+        miss.append("§2 未写 time_limit")
+    if "gap" not in low:
+        miss.append("§2 未写 gap 目标")
+    return miss
+
+
+def _chk5(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    s1 = sec(text, "1.")
+    if len(s1.strip()) < 15 or any(k in s1 for k in ("待定", "TBD", "TODO")):
+        miss.append("§1 算法未选定（空或仍写待定）")
+    s2 = sec(text, "2.")
+    if "增量" not in s2:
+        miss.append("§2 未写增量评价")
+    if not re.search(r"(O\(|复杂度)", s2):
+        miss.append("§2 未标复杂度")
+    s8 = sec(text, "8.")
+    ok = [ln for ln in s8.splitlines() if any(k in ln for k in ("通过", "✅", "一致"))]
+    if len(ok) < 3:
+        miss.append(f"§8 三项自测通过记录不足 3 条（现 {len(ok)} 条）")
+    return miss
+
+
+def _chk6(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    if not _filled_rows(sec(text, "2."), 3):
+        miss.append("§2 主结果表无数据行")
+    s3 = sec(text, "3.")
+    need = ("n", "均值", "中位", "更好", "更差", "并列", "p")
+    lost = [k for k in need if k not in s3]
+    if lost:
+        miss.append("§3 汇总指标缺 " + "/".join(lost) + "（六个数 + 样本口径）")
+    s5 = sec(text, "5.")
+    if not any(k in s5 for k in ("不适用", "本轮不做")):
+        if len(_filled_rows(s5, 2)) < 3:
+            miss.append(f"§5 敏感性参数不足 3 个（现 {len(_filled_rows(s5, 2))} 行）")
+    if not all(k in text for k in ("保守", "基线", "激进")):
+        miss.append("未做清洗三档（保守 / 基线 / 激进）对照")
+    if len(sec(text, "6.").strip()) < 10:
+        miss.append("§6 失败与异常案例为空（确实没有也要显式写「无」）")
+    return miss
+
+
+def _chk7(text: str, skel: str, route: str) -> list[str]:
+    miss = []
+    s1 = sec(text, "1.")
+    if not any(k in s1 for k in ("确定", "有条件", "仅本算例")):
+        miss.append("§1 结论未分级（确定 / 有条件 / 仅本算例）")
+    s2 = sec(text, "2.")
+    for keys, label in ((("谁", "责任", "岗位", "主管", "司机"), "谁"),
+                        (("何时", "时间", "频率", "每日", "每周"), "何时"),
+                        (("做", "动作", "执行", "发布"), "做什么")):
+        if not any(k in s2 for k in keys):
+            miss.append(f"§2 执行清单缺「{label}」")
+    s5 = sec(text, "5.")
+    n = len(_filled_rows(s5)) + len([ln for ln in s5.splitlines()
+                                     if re.match(r"^\s*\d+[.、]\s*\S", ln)])
+    if n < 3:
+        miss.append(f"§5 局限不足 3 条（现 {n} 条）")
+    return miss
+
+
+def _chk_record(text: str, skel: str = "") -> list[str]:
+    """门记录完整性：决策表里至少一条「用户的选择」，且来源列合法。
+
+    这条是 R3 实测补上的：8 份合规 fixture 的决策表全空，32 条断言全绿也没发现——
+    因为那些断言只看工件，不看"这道门到底有没有被确认过"。
+    """
+    mark = "## 本阶段决策与思路"
+    if mark not in text:
+        return [f"缺「{mark[3:]}」表：无法证明这道门被用户确认过"]
+    block = text.split(mark, 1)[1].split("\n## ", 1)[0]
+    filled, bad_src = 0, []
+    for row in rows(block):
+        if len(row) < 4 or not row[2]:
+            continue
+        filled += 1
+        src = row[3].strip()
+        if src not in ("用户", "[AI 建议]", "AI 建议"):
+            bad_src.append(f"{row[0]}={src or '（空）'}")
+    miss = []
+    if filled == 0:
+        miss.append("决策表没有一条「用户的选择」——空表过门等于没确认")
+    if bad_src:
+        miss.append("来源列只能是「用户」或「[AI 建议]」，出现：" + "、".join(bad_src[:3]))
+    return miss
+
+
+CHECKS = [_chk0, _chk1, _chk2, _chk3, _chk4, _chk5, _chk6, _chk7]
+
+
+def check_stage(idx: int, state: dict, text: str, skel: str) -> tuple[str, list[str]]:
+    """返回 (code, reasons)；code ∈ ok / bad / warn。
+
+    路线裁剪：M1=求解器直用时 Stage 5 不适用、Stage 6 的汇总口径与三档清洗可省；
+    M1 未采集（老目录）时 Stage 5/6 按宽松模式跳过并说明原因，不判红。
+    """
+    route = _route_of(state)
+    if idx == 5 and "求解器直用" in route:
+        return "warn", ["M1=求解器直用，本阶段不适用（可省）"]
+    if idx in (5, 6) and not route:
+        return "warn", ["M1 未采集，按宽松模式跳过（先补 Stage 0 的 M1）"]
+    miss = CHECKS[idx](text, skel, route)
+    miss += _chk_record(text, skel)
+    if idx == 6 and "求解器直用" in route:
+        miss = [m for m in miss if not m.startswith(("§3 ", "未做清洗三档"))]
+    return ("bad", miss) if miss else ("ok", [])
+
+
+
 def skeleton(idx: int, idea: str) -> str:
     s = STAGES[idx]
     checks = "\n".join(f"- [ ] {c}" for c in s["checks"])
@@ -993,9 +1249,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     if syn:
         print(f"⚠️  算例状态：合成数据（{syn.get('accepted_at', '')} 起接受）——"
               "结论只写算法相对表现，不得声称实际效益")
-    if cur >= len(STAGES):
+    all_done = all(x["status"] == "confirmed" for x in state["stages"])
+    if all_done:
         print("\n🎉 8 道门全部确认。先跑 decisions 复述用户决策，再按交付规范做最终验收。")
         print(f'  python "{Path(__file__).resolve()}" decisions --study "{study}"')
+        return 0
+    if cur >= len(STAGES):
+        print("\n⚠️  进度指针越过了末门，但仍有阶段未确认（见上方进度标记）。")
+        print("   用 `audit` 逐门核对，或用 `reopen <阶段号>` 回到未确认的那道门。")
         return 0
     s = stage_meta(state, cur)
     print(f"\n当前门：Stage {cur} · {s['name']}（{s['file']}）")
@@ -1176,6 +1437,57 @@ def cmd_decisions(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_audit(args: argparse.Namespace) -> int:
+    """盘点 8 个阶段的工件是否真的存在。默认只报告；--strict 才返回非零。"""
+    study = Path(args.study).resolve()
+    state = load_state(study)
+    route = _route_of(state)
+    idxs = [args.stage] if args.stage is not None else list(range(len(state["stages"])))
+    for i in idxs:
+        if not 0 <= i < len(state["stages"]):
+            raise SystemExit(f"阶段号须在 0–{len(state['stages']) - 1} 之间")
+
+    results = []
+    for i in idxs:
+        meta = stage_meta(state, i)
+        doc = study / meta["file"]
+        skel = state["stages"][i].get("skeleton") or ""
+        if not doc.exists():
+            results.append({"idx": i, "name": meta["name"], "code": "bad",
+                            "missing": [f"阶段文档不存在：{meta['file']}"]})
+            continue
+        code, miss = check_stage(i, state, doc.read_text(encoding="utf-8"), skel)
+        results.append({"idx": i, "name": meta["name"], "code": code, "missing": miss})
+
+    bad = [r for r in results if r["code"] == "bad"]
+    if args.json:
+        print(json.dumps({
+            "study": str(study),
+            "route": route or "（未采集）",
+            "ok": not bad,
+            "stages": [{"idx": r["idx"], "name": r["name"],
+                        "ok": r["code"] == "ok",
+                        "skipped": r["code"] == "warn",
+                        "missing": r["missing"]} for r in results],
+        }, ensure_ascii=False, indent=2))
+    else:
+        print(f"审计：{state['name']}　路线（M1）：{route or '（未采集）'}")
+        print("本命令只报告，不拦截；加 --strict 才返回非零。\n")
+        for r in results:
+            if r["code"] == "ok":
+                print(f"✅ Stage {r['idx']} · {r['name']}")
+            elif r["code"] == "warn":
+                print(f"⚠️  Stage {r['idx']} · {r['name']}：已跳过 —— {r['missing'][0]}")
+            else:
+                print(f"❌ Stage {r['idx']} · {r['name']}：缺 {len(r['missing'])} 项")
+                for m in r["missing"]:
+                    print(f"     · {m}")
+        print(f"\n合计：{len(results) - len(bad)} 通过 / {len(bad)} 不通过（共 {len(results)} 个阶段）")
+    if bad and args.strict:
+        return 4
+    return 0
+
+
 def cmd_pass(args: argparse.Namespace) -> int:
     study = Path(args.study).resolve()
     state = load_state(study)
@@ -1185,11 +1497,11 @@ def cmd_pass(args: argparse.Namespace) -> int:
     cur = state["current"]
     if cur >= len(STAGES):
         raise SystemExit("8 道门已全部确认；若要返工请用 `reopen`。")
-    if idx != cur and not args.force:
-        raise SystemExit(
-            f"当前门是 Stage {cur}，不能确认 Stage {idx}。\n"
-            "阶段门必须逐道确认；确需跳门请显式加 --force（会留痕）。"
-        )
+    if idx != cur:
+        print(f"❌ 当前门是 Stage {cur}，不能确认 Stage {idx}。")
+        print("   阶段门必须逐道确认；要回到前面的门请用 `reopen <阶段号>`，")
+        print("   要往前推进请按顺序 pass 当前门。--force 只跳过内容检查，不再跨门。")
+        return 2
     meta = stage_meta(state, idx)
     doc = study / meta["file"]
     if not doc.exists():
@@ -1207,19 +1519,19 @@ def cmd_pass(args: argparse.Namespace) -> int:
             "按 references/交互协议.md：先跑 `ask <N>` 采集决策点，用户含糊时按 §4 追问；\n"
             "确属用户明确表示全权委托，请加 --force（会留痕，并在交付里列为 [AI 建议]）。"
         )
-    # 空骨架检查只看模型/产出正文；决策表由上面的采集校验单独把关。
-    # 优先用 init 时冻结的骨架快照，改版后旧目录也不会误判。
+    # 空文档检查：只判「与 init 生成的骨架逐字相同」。字数阈值已废弃——
+    # 它会把「写得短但真的填了」的文档误判成空骨架，而拦不住「加一句话」。
+    # 真正的拦截面交给下面的阶段工件断言。
     saved = state["stages"][idx].get("skeleton")
     if saved is None:
-        print("   ℹ️  旧研究目录无骨架快照，跳过「空文档」检查（决策采集校验仍生效）。")
+        print("   ℹ️  旧研究目录无骨架快照，跳过「空文档」检查（阶段工件断言仍生效）。")
     else:
         base = saved.split("## 本阶段决策与思路")[0].strip()
         filled = doc.read_text(encoding="utf-8").split("## 本阶段决策与思路")[0].strip()
-        if not args.force and len(filled) < len(base) + 20:
-            raise SystemExit(
-                f"{meta['file']} 看起来仍是空骨架。\n"
-                "请先按用户回答填写实质内容并完成 gate 复述；确需强行通过请加 --force。"
-            )
+        if not args.force and filled == base:
+            print(f"❌ {meta['file']} 仍是空骨架（与 init 生成的正文逐字相同）。")
+            print("   请先按用户回答填写实质内容，再重新 pass。")
+            return 2
 
     # 入口专项：四个入口各有自己的「第一步产出」，只填了分诊不填产出 = 没过门
     # （--force 可显式越过；越过会记 forced=True 留痕）
@@ -1346,6 +1658,24 @@ def cmd_pass(args: argparse.Namespace) -> int:
         if claims and not any(w in text for w in ("合成", "不对外", "仅供内部")):
             print(f"   ⚠️  交付文档出现效益词 {claims}，但找不到「合成 / 不对外 / 仅供内部」的免责说明。")
 
+    # 阶段工件断言：与 `audit` 共用同一份 CHECKS，不许各写一套。
+    # 这是本门唯一看「工件是否存在」的地方；--force 可跳过，但必须逐条打印跳过了什么。
+    code, miss = check_stage(idx, state, doc.read_text(encoding="utf-8"), saved or "")
+    if code == "bad":
+        if not args.force:
+            print(f"❌ Stage {idx} · {meta['name']} 未通过工件断言（缺 {len(miss)} 项）：")
+            for m in miss[:6]:
+                print(f"   · {m}")
+            if len(miss) > 6:
+                print(f"   · 另有 {len(miss) - 6} 项，见 `audit` 输出")
+            print("   判据见 references/阶段门判据.md；确属误判可加 --force 跳过（会留痕）。")
+            return 2
+        print(f"   ⚠️  已跳过 {len(miss)} 项工件断言（--force）：")
+        for m in miss[:6]:
+            print(f"      · {m}")
+    elif code == "warn":
+        print(f"   ⚠️  {miss[0]}")
+
     decisions = [dict(d, source="用户") for d in user_choices] + [
         dict(d, source="[AI 建议]") for d in ai_choices
     ]
@@ -1427,6 +1757,13 @@ def main() -> int:
     p.add_argument("--study", default=".", help="研究目录（默认当前目录）")
     p.set_defaults(func=cmd_status)
 
+    p = sub.add_parser("audit", help="盘点 8 个阶段的工件是否真的存在（默认只报告，--strict 才拦截）")
+    p.add_argument("--study", default=".", help="研究目录（默认当前目录）")
+    p.add_argument("--stage", type=int, default=None, help="只查某一阶段 0–7")
+    p.add_argument("--json", action="store_true", help="输出结构化 JSON（含 ok / stages[].missing）")
+    p.add_argument("--strict", action="store_true", help="有阶段不达标时退出码 4")
+    p.set_defaults(func=cmd_audit)
+
     p = sub.add_parser("pass", help="收尾：复述确认当前门，并留痕用户决策与思路")
     p.add_argument("stage", type=int, help="阶段号 0–7")
     p.add_argument("--note", required=True, help="用户确认了什么（留痕）")
@@ -1437,7 +1774,7 @@ def main() -> int:
     p.add_argument("--rationale", default="", help="用户的思路 / 理由（不是 AI 的解释）")
     p.add_argument("--study", default=".", help="研究目录（默认当前目录）")
     p.add_argument("--force", action="store_true",
-                    help="跳门、跳过空骨架检查，或用户全权委托（会留痕）")
+                    help="跳过内容检查（空文档 + 工件断言 + 决策采集）；不能跨门，会留痕")
     p.add_argument("--accept-synthetic", action="store_true",
                     help="Stage 3 专用：算例是合成数据时，显式确认「结论不对外」后才能过门")
     p.set_defaults(func=cmd_pass)

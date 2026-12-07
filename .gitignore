@@ -25,3 +25,6 @@ figures/
 basemap/
 examples/*.html
 examples/*.png
+
+# 编排运行态（票据计数、失效标记）
+.orchestration/

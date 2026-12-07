@@ -31,6 +31,44 @@ from pathlib import Path
 
 ENCODINGS = ("utf-8-sig", "utf-8", "gb18030", "gbk", "latin-1")
 
+# 只读文本表格。非文本格式必须显式报错——latin-1 能把任何字节解码成功，
+# 于是 xlsx 会被"成功"读成 0 行 × 1 列，用户以为数据是空的（R1 实测）。
+TEXT_SUFFIX = {"", ".csv", ".tsv", ".txt", ".tab", ".psv", ".dat"}
+BINARY_SUFFIX = {
+    ".xlsx": "Excel 工作簿", ".xls": "Excel 97-2003", ".xlsm": "Excel（含宏）",
+    ".xlsb": "Excel 二进制", ".parquet": "Parquet", ".feather": "Feather",
+    ".zip": "压缩包", ".gz": "压缩包", ".7z": "压缩包", ".rar": "压缩包",
+    ".sav": "SPSS", ".dta": "Stata", ".rds": "R 数据", ".db": "数据库文件",
+    ".sqlite": "SQLite", ".sqlite3": "SQLite", ".json": "JSON", ".geojson": "GeoJSON",
+    ".osm": "OSM 地图数据", ".pbf": "二进制数据",
+}
+
+
+class Unsupported(Exception):
+    """输入不是可读的文本表格。"""
+
+
+def check_readable(p: Path, raw: bytes, force_text: bool) -> None:
+    if force_text:
+        return
+    suf = p.suffix.lower()
+    if suf in BINARY_SUFFIX:
+        raise Unsupported(
+            f"data_profile 只读文本表格（CSV / TSV / 竖线分隔），收到 `{p.name}`"
+            f"（{BINARY_SUFFIX[suf]}，二进制格式）。\n"
+            "   Excel 请先另存为 CSV（UTF-8），或执行：\n"
+            f'     python -c "import pandas as pd; pd.read_excel(r\'{p}\', sheet_name=0).to_csv(r\'{p.with_suffix(".csv")}\', index=False)"\n'
+            "   没有 pandas 时：Excel → 另存为 → 「CSV UTF-8（逗号分隔）」。\n"
+            "   原始文件保持只读；转换后的 CSV 与原始文件一起登记进数据底账（references/数据清洗与挖掘.md §0）。\n"
+            "   确要用本工具硬读：加 --force-text（会按 latin-1 兜底解码，结果可能全是乱码）。"
+        )
+    head = raw[:4096]
+    if b"\x00" in head:
+        raise Unsupported(
+            f"`{p.name}` 前 4 KB 里含 NUL 字节，看起来是二进制文件（xlsx / 压缩包改了扩展名？）。\n"
+            "   请确认文件真实格式；确要硬读：加 --force-text。"
+        )
+
 DATE_FORMATS = (
     "%Y-%m-%d %H:%M:%S",
     "%Y-%m-%d %H:%M",
@@ -47,9 +85,10 @@ MISSING_TOKENS = {"", "na", "n/a", "nan", "null", "none", "-", "--", "?", "未�
 
 # ---------------------------------------------------------------- 读取
 
-def read_table(path: Path, sep: str | None, max_rows: int | None):
+def read_table(path: Path, sep: str | None, max_rows: int | None, force_text: bool = False):
     """返回 (header, rows, encoding, delimiter)。编码与分隔符都做兜底。"""
     raw = path.read_bytes()
+    check_readable(path, raw, force_text)
     text = None
     used = None
     for enc in ENCODINGS:
@@ -576,12 +615,14 @@ def profile(path: Path, header, rows, enc, sep, keys, timecol, rules) -> tuple[s
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="CSV 数据画像（纯标准库）")
-    ap.add_argument("path", help="CSV / TSV 文件")
+    ap.add_argument("path", help="CSV / TSV 文件（xlsx/json/parquet 会显式报错）")
     ap.add_argument("--key", default="", help="主键列，逗号分隔")
     ap.add_argument("--time", default="", help="时间列名")
     ap.add_argument("--rule", action="append", default=[], help="逻辑规则，如 `a >= b`，可重复")
     ap.add_argument("--sep", default=None, help="分隔符，默认自动嗅探")
     ap.add_argument("--max-rows", type=int, default=None, help="只读前 N 行（大文件抽样）")
+    ap.add_argument("--force-text", action="store_true",
+                    help="跳过格式白名单，硬按文本解码（xlsx 等会得到乱码，谨慎）")
     ap.add_argument("--out", default=None, help="输出 markdown 路径；缺省打到 stdout")
     args = ap.parse_args(argv)
 
@@ -590,7 +631,11 @@ def main(argv: list[str]) -> int:
         print(f"文件不存在：{p}", file=sys.stderr)
         return 2
 
-    header, rows, enc, sep = read_table(p, args.sep, args.max_rows)
+    try:
+        header, rows, enc, sep = read_table(p, args.sep, args.max_rows, args.force_text)
+    except Unsupported as e:
+        print(f"❌ {e}", file=sys.stderr)
+        return 2
     keys = [k.strip() for k in args.key.split(",") if k.strip()]
     report, rule_fail = profile(p, header, rows, enc, sep, keys, args.time or None, args.rule)
 

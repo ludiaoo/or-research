@@ -10,6 +10,9 @@ description: |
   适用：路径规划与配送、选址、排产调度、装箱切割、库存、网络流、无人机配送等；也用于算法设计与实现（精确算法、ALNS/遗传/模拟退火/禁忌搜索）、理论论证（正确性/近似比/complexity）、以论文为基准的独立复算（复算不改原文，只做对账与归因）、算法对比、判断一条优化结论能否写进论文。
   触发词：有个业务场景想优化、帮我做个优化方案、排产/选址/路径怎么优化、帮我建个 MILP、这个模型怎么线性化、用什么算法解、**模型解得太慢/跑不动/怎么调参/加速求解/收敛慢/解不出最优**、写个 ALNS/遗传算法/模拟退火/禁忌搜索、增量评价怎么算、证明这个算法最优、近似比怎么推、这个问题的复杂度、算一下下界、验证这个解对不对、做灵敏度分析、参数变化会怎样、复算这篇优化论文、写研究笔记/技术报告；**把调度结果画到地图上、线路可视化、高德地图画配送线路、VRP 结果出图、无人机架次怎么画、drone-truck / mFSTSP / TDDO、换个底图、地图上没有自己的线路、线路和距离对不上、怎么在地图上对比两套方案**。
   不适用：纯机器学习预测、纯数据报表、已有项目的例行实验（转交项目专属 skill）、改造他人仓库或在别人论文上做修改。
+version: 1.2.0
+allowed-tools: Read, Write, Edit, Bash, Glob, Grep
+argument-hint: "[场景描述 | 数据路径 | 论文路径]"
 agent_created: true
 ---
 
@@ -23,6 +26,46 @@ agent_created: true
 > 交付前必须回答三件事：**这个数字从哪来、可信吗、参数一变会怎样。**
 
 ---
+
+## 30 秒上手
+
+```bash
+SKILL_DIR="<本 skill 所在目录>"
+python "$SKILL_DIR/scripts/env_check.py"                        # 第 0 步：环境缺什么
+python "$SKILL_DIR/scripts/study.py" init <研究名> --root . --idea "<你的原话>"
+python "$SKILL_DIR/scripts/study.py" ask 0 --study ./<研究名>    # 先问，别先做
+```
+
+之后每道门都是三段：`ask N` 采集决策 → 按回答填 `0N_*.md` → `pass N` 留痕。卡住时：
+
+```bash
+python "$SKILL_DIR/scripts/study.py" audit  --study ./<研究名>   # 缺什么工件，逐条列出来
+python "$SKILL_DIR/scripts/study.py" status --study ./<研究名>   # 现在在哪道门
+```
+
+### 五条不可违反（其余 30 条见 `references/硬红线.md`）
+
+1. **不澄清不建模**：目标、约束边界、决策责任人没确认就开工，返工成本最高。
+2. **没有最优性证书不许写「最优」**：`Status=OPTIMAL` + `MIPGap=0` + 合法下界 + 小规模独立验证，四样齐了才算。
+3. **没有基线不报提升**：任何百分比都要写清「相对谁、哪些算例、什么口径」。
+4. **合成数据不许声称实际效益**，只能写算法相对表现。
+5. **加速不许改解**：同模型同 gap 下各参数档 `ObjVal` 必须一致（相对差 ≤ 1e-6）。
+
+### 卡在哪，看哪篇
+
+| 你卡在 | 看这个 |
+|---|---|
+| 不知道从哪条路线开始 | 本文件「入口分诊」+「先分路线」 |
+| 模型写不出来 / 不会线性化 | `references/模型库.md`、`references/建模规范.md` |
+| 求解器慢 / 调不动 | `references/求解器调优.md` |
+| 要下界、要最优性证书 | `references/松弛与下界.md` |
+| 算法怎么写、怎么接引擎 | `references/算法手册.md`、`references/算法实现模板.md` |
+| 数据脏、参数没出处 | `references/数据清洗与挖掘.md` |
+| 写论文 / 复算某篇 | `references/写作与审稿.md`、`references/算例与基准.md` |
+| 所有脚本的完整参数 | `references/工具手册.md` |
+| 35 条红线全文 | `references/硬红线.md` |
+| 想让审查独立于建模 | `agents/ORCHESTRATION.md` |
+
 
 ## 定位：一套既定步骤的执行器，不是「改造工具」
 
@@ -223,202 +266,76 @@ python "$SKILL_DIR/scripts/study.py" ask 0 --study "<工作目录>/<研究名>"
 
 ---
 
-## 硬红线（违反即返工）
+## 可选：多 agent 编排（默认关）
 
-1. **先定口径再跑**：算例、基线、配对键、指标、时限在 Stage 6 之前写定，之后不改。
-2. **可行性优先**：没有可行解与独立校验器，不谈优化。
+单上下文里「建模的人」和「验模型的人」是同一个，两者会一起错、一起绿。要真正独立审查，得让审查者
+**看不到上游的推理**——这件事文档改不掉，只能靠上下文隔离。
+
+- 规程与角色契约：`agents/ORCHESTRATION.md`（编排者四职责、三条旁路、回执契约、失效规则）
+- 执行层：`scripts/orchestrate.py`（`dispatch` / `receipt` / `status` / `invalidate`）
+- 默认**不开**：`M1=求解器直用`、amap 出图、单次问答三条路线走单上下文直通，不产生任何编排痕迹
+- 开了之后每个门多一份 `results/agents/sN_auditor.json`；`ok=false` 时`pass`不许过门
+
+只有当你要的结论必须经得起外部质疑（论文、对外交付、复算）时才开。要"快点解出来"就别开。
+
+## 硬红线（正文 6 条｜全文 35 条）
+
+> 全文与「哪几条由代码强制、哪几条仍是自觉」见 `references/硬红线.md`。
+> 这里只放最常被违反的 6 条；标注 ⚙ 的四条已由 `audit` 直接拦（缺工件即拒绝过门）。
+
+1. **不澄清不建模**：目标、约束边界、决策责任人没确认就开工，是返工成本最高的一种错。
+2. ⚙ **没有最优性证书不许写「最优」**：`Status=OPTIMAL` + `MIPGap=0` + 合法下界 + 小规模独立验证。
 3. **没有基线不报提升**：任何百分比都要写清「相对谁、哪些算例、什么口径」。
 4. **参数三标注**：`[给定] / [假设] / [扩展]`，禁止把假设伪装成给定。
-5. **配对键一致**：A/B 独有行数必须报，内连接静默丢行视为事故。
-6. **六个数必报**：n、均值、中位、更好/更差/并列、去并列符号检验 p、样本口径。
-7. **实验臂独立命名**：绝不覆盖基线；`results/` 只读，数字不对就重跑。
-8. **默认参数保持历史口径**并逐位回归；有意变更要记录并全量重跑。
-9. **负结果、不显著、被推翻的结论照写**；「局限 / 还没测」不删。
-10. **不外推**：没测过的规模、分布、联合扰动、外部对比，一律不写。
-11. **AI 建议 ≠ 用户决策**，收尾必须复述，不许脑补理由。
-12. **没有最优性证书不许写「最优」**：`Status=OPTIMAL` + `MIPGap=0` + 合法下界 + 小规模独立验证。
-13. **LP 与 MILP 必须同模型**（只切 integrality），否则 gap 无意义。
-14. **OR 工件是硬判据**：Stage 2 缺下界/复杂度、Stage 4 缺证书，这道门不许过——流程与统计再完美也不能替代。
-15. **算法结论要写「相对谁」**：精确解、下界、还是基线；三者不可混用。
-16. **数据来源未定不进 Stage 1**：来源类型、具体来源与版本（或校验和）、有无参考值、处理权与使用边界，四项缺一即返工。
-17. **合成数据不许声称实际效益**：只能写算法相对表现；公开基准不许混用版本、不许自造参考值；用户提供的数据不许未经审计就当作真值。
-18. **交付必须可执行**：方案要落到「谁、何时、做什么」，不能只给一个目标值和一张图。
-19. **每个关键数字三问**：从哪来、可信吗、变了会怎样；任一答不上，该数字不得进交付物。
-20. **不澄清不建模**：目标、约束边界、决策责任人没确认就开工，是返工成本最高的一种错。
-21. **算法实现必须过三项自测**：增量 vs 全量、可行性一致、同种子可复现。增量评价没对撞过就写「已实现」，是隐性硬伤——它不报错，只让搜索方向偏。
-22. **四类证明不许混用**：「N 个算例均达到最优」是经验观察，不是算法最优性证明；声称 ρ-近似必须给紧例；证 NP-hard 必须双向归约。混用一次，理论部分作废。
-23. **加速不许改解**：同模型、同 gap 目标下，各参数档的 `ObjVal` 必须一致（相对差 ≤ 1e-6）。更快但 gap 更大是「提前停了」，不是加速；线程数、种子、时限不写进口径的时间对比，一律无效。
-24. **路线未定不开工**：M1 未确认前不许建模。求解器直用不许套论文判据（会白做下界），论文形态不许省下界（会变成调包跑数）。
-25. **调优结论不许外推**：换机器、换线程数、换算例规模都要重测。只能说「此配置在这台机器、这个规模上快 N 倍」，不能说「这个方法快 N 倍」。
-26. **只产出自己的研究记录，不改他人交付物**：不改原仓库代码、不改原文公式与算例、不用「把原文数字调成一致」冒充复算成功。所有产物落在 `init` 建的研究目录里；与原文不一致就写归因，不写「已修正原文」。
-27. **入口未分诊不许动手**：E1 没定就去找数据或建模，是最贵的浪费——只有数据的人被拖去找算例，有场景没数据的人被拖去建模，两头都白干。
-28. **目标不许由数据字段倒推**：数据里有成本列，不等于该优化成本；候选场景必须 ≥3 个且目标不同，由用户选定。把「数据里有什么」当成「该优化什么」，是 E3 出口最常见的错。
-29. **清洗不许偷偷改题**：不许为了让模型可行而删客户、放宽时间窗、改小需求；不许排除「难算例」以改善指标；原始文件只读，每步留痕（对象/判据/影响行数）。删掉最难的 5%，平均成本必然下降——那不是算法好，是题目变简单。
-30. **极端值 ≠ 脏值**：3σ / IQR 一刀切之前，先区分「录入错误」与「真实极端」。前者改或删，后者保留并作为鲁棒性算例。截尾必须同时报截尾前后的解与 gap。
-31. **挖掘必须落到模型位置**：每件挖掘产物要写清进的是哪个参数/情景/约束/初始解，以及不采用时结论变多少。只报「轮廓系数」「R²」不算验证；参数无出处的标 `[假设]` 并进灵敏度。
-32. **只跑过一种清洗策略，不许写「稳健」**：保守/基线/激进三档至少各跑一遍，比较目标值、解的结构与关键结论；翻转就降级为「依赖清洗口径」。
-33. **负荷率超过 100%，先查产能口径**：机器不可能长期超 100% 运转，出现这种数就是班次/工时假设错了。产能优先从时间戳反推（日强度、作业日覆盖率、相邻间隙），不许套行业默认值；反推值与用户确认的班次对不上时，负荷率不得进结论。
-34. **目标要声明分母**：min-max / 求和类目标写的是原始单位（h、件、元）还是可比单位（$L_m/c_m$ 天、$/产出$）必须写死。设备速度差 2 倍以上时，原始单位均衡的解会排出物理上做不完的周——实测：目标写成「原始工时峰值」，同 22 周的改善从 23.8% 掉到 5.4%，且「最优解」有 2 周要一台机干 8 天以上。**做法**：把目标写回原始单位复算一遍，改善幅度差一个量级就说明分母错了；分母变更要同步作废旧脚本与旧数字（见踩坑 I11）。
-35. **合成算例要在 Stage 3 显式认下，不能静默过门**：Stage 3 的判据写「库版本**或**生成器 + 种子」即可，合成算例天然满足——于是一张真实数据都没有的研究能合规走完 8 道门，把「降 x%」写到交付。**做法**：`pass 3 --accept-synthetic` 才放行，三条限制落进 state（`status` 持续显示「算例=合成」），Stage 7 再查一次交付文档有没有免责字样。凡判据里出现「A 或 B」的降级措辞，都要问一句：B 这条例外有没有对应的认下动作（见踩坑 I13）。
+5. ⚙ **合成数据不许声称实际效益**：只能写算法相对表现；公开基准不许混版本、不许自造参考值。
+6. ⚙ **加速不许改解**：同模型、同 gap 目标下，各参数档的 `ObjVal` 必须一致（相对差 ≤ 1e-6）。
 
----
+另外四条同样由 `audit` 强制：可行性优先（无校验器不过门）、OR 工件是硬判据（缺下界/证书不过门）、
+算法三项自测、六个统计数必报、交付必须可执行。**被代码拦住的才叫门禁，其余只是纪律。**
+
 
 ## 工具
 
-脚本里**只有 `milp_lab.py` 需要 numpy + scipy**；`study.py`、`data_profile.py`、`solver_bench.py`、`expstats.py`、`paired_stats.py` 与 `algotemplates/` 全部纯标准库。
+需要 numpy + scipy 的只有 `milp_lab.py` 与 `sensitivity.py`（都要真求解）；其余纯标准库。
+完整参数、输出格式与注意事项见 `references/工具手册.md`，或直接 `python scripts/<脚本> --help`。
 
-### `data_profile.py` — 数据画像（数据到手第一个跑）
+| 脚本 | 一句话 | 什么时候用 |
+|---|---|---|
+| `env_check.py` | 环境自检：Python 版本、依赖、求解器许可、key | 第 0 步 |
+| `study.py` | 阶段门状态机；`audit` 盘点工件、`pass` 过门 | 每道门 |
+| `data_profile.py` | CSV/TSV 客观画像（xlsx 等显式报错，不静默） | 数据到手第一件事 |
+| `check_solution.py` | 通用独立校验器，纯标准库，不调求解器 | 拿到任何解之后 |
+| `milp_lab.py` | MILP 求解 / LP 界 / 强弱对比 / 解校验 | 建模与求解 |
+| `sensitivity.py` | 单参数扫描 → CSV + SVG + 翻转点 | 环节 5 |
+| `solver_bench.py` | 求解器参数档案对比（需 Gurobi 许可） | 仅求解器直用路线 |
+| `expstats.py` | gap 表 / 透视表 / 性能剖面 | 环节 4、6 |
+| `paired_stats.py` | 配对符号检验，口径混用直接非零码 | 算法对比 |
+| `algotemplates/` | ALNS / SA / TS / GA 四引擎 + 故意写错的负对照 | 环节 3 |
+| `orchestrate.py` | 多 agent 编排：票据 / 回执 / 失效（默认关） | 可选 |
+| `amap/` | 高德底图出图（只画定稿解，不改数） | 环节 4、6 出图 |
 
-```bash
-python "$SKILL_DIR/scripts/data_profile.py" data/raw/orders.csv \
-    --key order_id --time created_at \
-    --rule "promised_at >= created_at" --rule "weight_kg > 0" \
-    --out data/raw/_profile.md
-```
-
-出客观事实：编码与分隔符、行×列、每列类型与缺失率、分位数、IQR 外点、主键重复、整行重复、日期覆盖与断档、**缺失结构（哪一列能完全解释某列的缺失，即条件字段）**、规则违规行数与样例、量级异常（最大值/P95 倍数）。
-
-- **无法按类型解析的值会单独报**（`240cm`、`3 支` 这类）：它们既不进分位数也不进规则检查，不报就等于静默丢值。
-- **单位混用有机械判据**：数字部分 ×10/×100 恰好命中本列其他值，命中 3 个以上即极可能混单位；连续量测列不做这条（噪音太多）。
-- 0 值单列提示：分清真实零与占位漏录。
-- `--rule` 支持数值与日期比较，左列是日期就按日期比；只报事实，不替你决定删不删。
-- 中文表头、GBK/GB18030、`;` `\t` 分隔都能读；大文件用 `--max-rows 50000` 抽样。
-
-### `study.py` — 阶段门状态机
-
-```bash
-python "$SKILL_DIR/scripts/study.py" status   --study <目录>
-python "$SKILL_DIR/scripts/study.py" ask 2    --study <目录>
-python "$SKILL_DIR/scripts/study.py" pass 2 --note "<用户确认了什么>" \
-    --decision "2.3=逐条约束 vs 聚合约束" --rationale "<用户理由>" --study <目录>
-python "$SKILL_DIR/scripts/study.py" reopen 2 --note "<为什么回退>" --study <目录>
-python "$SKILL_DIR/scripts/study.py" decisions --study <目录>   # Stage 7 汇总复述
-```
-
-`pass` 只能确认当前门；空骨架、无用户决策、编号冲突都会被拦下。
-
-### `milp_lab.py` — 模型实验室（最常用）
-
-用 JSON 描述模型，直接得到 LP 界、整数解、integrality gap、求解器诊断与解校验。
-
-```bash
-PY="D:/无人机论文复现/.venv/Scripts/python.exe"
-python "$PY" "$SKILL_DIR/scripts/milp_lab.py" demo --out ./lab          # 生成 p-median 强弱样例
-python "$PY" "$SKILL_DIR/scripts/milp_lab.py" compare lab/pmed_strong.json lab/pmed_weak.json
-python "$PY" "$SKILL_DIR/scripts/milp_lab.py" solve   lab/pmed_strong.json --out sol.json
-python "$PY" "$SKILL_DIR/scripts/milp_lab.py" check   lab/pmed_strong.json sol.json
-```
-
-模型格式：
-
-```json
-{"name": "m", "sense": "min",
- "vars": {"y0": {"type": "bin", "obj": 0}, "x00": {"type": "cont", "obj": 12.5, "lb": 0, "ub": 1}},
- "cons": [{"name": "assign_0", "terms": {"x00": 1, "x10": 1}, "lb": 1, "ub": 1}]}
-```
-
-`compare` 会同时给 LP 界、整数解、integrality gap、节点数；LP 界超过整数解会直接报警（模型写错了）。
-`check` 用独立重算判断一个解是否可行——不依赖求解器。
-
-### `solver_bench.py` — 求解器调优实验台
-
-同一模型、同口径，比较参数档案的求解效率，并把「解是否一致」做成硬检查。**只在 M1=求解器直用时用**。
-
-```bash
-PY="D:/无人机论文复现/.venv/Scripts/python.exe"
-python "$PY" "$SKILL_DIR/scripts/solver_bench.py" --list
-python "$PY" "$SKILL_DIR/scripts/solver_bench.py" model.json --time-limit 60 --repeat 2
-python "$PY" "$SKILL_DIR/scripts/solver_bench.py" model.json --profiles baseline,cuts,mipfocus_bound --threads 0
-python "$PY" "$SKILL_DIR/scripts/solver_bench.py" model.json --threads 1 --out bench.csv
-```
-
-七个内置档案：`baseline / presolve / cuts / mipfocus_feas / mipfocus_bound / symmetry / numeric`，每个都对应一个**症状**，不是盲扫。
-
-它会在三种情况下报警，这三种正是调优最容易自欺的地方：
-
-- 目标值不一致且其中有档案证到最优 → **换了答案**，该参数不可用于定稿；
-- 全部限时截断 → 只能比 incumbent 质量，**不能比快慢**；
-- 存在 TIMEOUT 行 → 该行时间只是「到此为止」。
-
-> `--threads` 的口径要分清：**比参数**时固定（如 1），**判断能不能解**时用生产配置（`0` = 自动）。
-> 实测同一模型 `Threads=1` 120 s 证不完，`Threads=0` 11.24 s 证到最优——把单线程的「解不完」当成模型难，是常见误判。
-
-### `expstats.py` — 实验统计
-
-```bash
-python "$SKILL_DIR/scripts/expstats.py" gap     results.csv --ref-csv refs.csv
-python "$SKILL_DIR/scripts/expstats.py" table   results.csv --ref-csv refs.csv --show-time
-python "$SKILL_DIR/scripts/expstats.py" profile results.csv --ref-csv refs.csv --metric time
-```
-
-gap 表会单列超时、并对「优于参考值」的行报警（通常是参考值过期或解不可行）。
-
-### `paired_stats.py` — 配对符号检验
-
-```bash
-python "$SKILL_DIR/scripts/paired_stats.py" exp.csv baseline.csv \
-    --keys instance,seed --value objective --expect-n 160
-```
-
-口径混用会以 exit 2 拦下，`--expect-n` 不符 exit 3。
-
-### `algotemplates/` — 算法骨架（ALNS / SA / TS / GA）
-
-与问题解耦的通用引擎，纯标准库。接入 = 继承 `Problem` 实现 3–6 个方法，不改引擎。
-
-```bash
-python "$SKILL_DIR/scripts/algotemplates/selftest.py"   # 三项自测 + 负对照
-python "$SKILL_DIR/scripts/algotemplates/demo_tsp.py"   # 四引擎跑同一算例
-```
-
-`selftest.py` 里有一个**故意写错的 `delta`** 作负对照——若自测抓不到明显错误，说明测试本身失效，比没有测试更危险。
-接入契约、四引擎必调参数、七个常见接入错误见 `references/算法实现模板.md`。
-
-> 依赖提示：`milp_lab.py` 需要 numpy + scipy（走 HiGHS），装了 gurobipy 且许可可用时自动优先 Gurobi；
-> 其余脚本与 `algotemplates/` 纯标准库。会话内置 python 常缺 scipy，优先用项目 venv 的解释器。
-> `amap/` 模块另需 `requests`（`pip install requests`）。
-
----
 
 ## 结果可视化：把解画到高德底图上（内置 `amap/` 模块）
 
-**什么时候进这条路线**：用户说「把调度结果画到地图上」「VRP 结果出图」「无人机架次怎么画」「换个底图」「线路和距离对不上」「怎么对比两套方案」。它是本 skill 的一个模块，**不是独立 skill**；触发与阶段门仍走 `../SKILL.md` 的 E1–E8。
+**什么时候进**：用户说「把调度结果画到地图上」「VRP 结果出图」「无人机架次怎么画」「线路和距离对不上」「怎么对比两套方案」。
+它是本文件的一个模块，不是独立 skill；触发与阶段门仍走本文件的分诊与八道门。
 
-> **转交边界（硬纪律）**：地图模块只负责把**已有解**画对，**不求解、不算距离、不产生也不修改任何数字**。进图前必须已过本 skill 环节 3 的独立校验器且 `results/` 已定稿。图上数字与 CSV 不一致时，先查两套口径（矩阵累加 vs 路径几何，同点实测可差 4%），**不许让地图去凑报表**；反过来，图上的「线穿河」「起降点飘几公里」「绕行被裁在画布边」多半是解本身的问题，要回环节 3 复查，不要只改画法盖住。
+> **转交边界（硬纪律）**：只把**已有解**画对，**不求解、不算距离、不产生也不修改任何数字**。
+> 进图前必须已过环节 3 的独立校验器且 `results/` 已定稿。图上数字与 CSV 不一致时，先查两套口径
+> （矩阵累加 vs 路径几何，同点实测可差 4%），**不许让地图去凑报表**；反过来，「线穿河」「起降点飘几公里」
+> 多半是解本身的问题，回环节 3 复查，不要只改画法盖住。
 
-**模块文件**（`$SKILL_DIR` 指本 skill 根目录）：
-
-| 文件 | 作用 |
-|---|---|
-| `amap/MODULE.md` | 详细操作手册（payload 全字段、key 类型、公式、五关校验、坑） |
-| `amap/assets/amap_client.py` | POI / 距离矩阵 / 驾车路径 / 静态地图 / 墨卡托 / `.env` 加载 |
-| `amap/assets/map_template.html` | 成品页面：方案切换、逐条显隐、架次子行、禁飞区、双底图回退 |
-| `amap/scripts/build_map.py` | payload → 静态底图 → 自包含 HTML（主入口） |
-| `amap/scripts/adapt_tddo.py` | `solution_set*.json` → payload，含架次端点守门 |
-| `amap/references/pitfalls.md` | 七类坑，按症状查 |
-
-**最小命令**：
+三条最容易被忽略的：① `path` 必须是 `/v3/direction/driving` 的真实折线，不是门店连直线；无人机航段才走直线。
+② 坐标全链路 **GCJ-02 不转换**，Python 与页面两套墨卡托公式必须逐字符一致，否则整体偏几百米且图照样好看。
+③ 业务 key（能扣配额）**永不进页面**，默认用 `--no-js` 出零凭据页面。
 
 ```bash
 python "$SKILL_DIR/amap/scripts/adapt_tddo.py" solution_set112.json -o payload.json
-python "$SKILL_DIR/amap/scripts/build_map.py" payload.json -o map.html            # 含 JS key，本地看
-python "$SKILL_DIR/amap/scripts/build_map.py" payload.json -o public.html --no-js # 无凭据，可提交
-python "$SKILL_DIR/amap/assets/amap_client.py"                                   # key 自检
+python "$SKILL_DIR/amap/scripts/build_map.py" payload.json -o public.html --no-js
 ```
 
-**payload 最小结构**：`meta{title,crs,disclaimer}`、`depot{lng,lat}`、`stores[{lng,lat}]`、`scenarios[{key,label,total_km,total_cost,routes[{veh,color,km,path:[[lng,lat]...]}]}]`；卡车-无人机再加 `nfz[{lng,lat,r}]` 与 `routes[].sorties[{path,t_launch_min,t_land_min}]`。
+payload 字段、五关校验、七类坑：`amap/MODULE.md`、`amap/references/pitfalls.md`。
 
-**五条硬规则**：
-
-1. `path` 必须是 `/v3/direction/driving` 的真实折线，**不是门店顺序连直线**；无人机航段才是直线（飞机不走路网）。
-2. 坐标全链路 **GCJ-02 不转换**；Python `amap.mercator()` 与页面 `mx()/my()` 必须逐字符一致，否则整体偏移几百米且地图照样好看。
-3. 架次起降点是 `nodes` 里的**位置下标**，画之前要换 `nodes[pos]`；端点离最近停靠 >80 m 就报警。
-4. 业务 key（`AMAP_KEY`，能扣配额）**永不进页面**；JS key + `securityJsCode` 靠域名白名单，默认出图用 `--no-js`，页面零凭据。
-5. 出图前过五关：矩阵无零值 / 路网÷直线中位数 1.15–1.75 / 线贴道路 / 图与报表同口径 / `grep` 页面无 key。
-
-页面自带能力（不要重写）：多方案切换、线路两级显隐（全选/清空/反选、「只看」靠清空后勾一条）、架次独立勾选、禁飞区按真实半径画圈、静态底图 base64 内嵌断网可开，JS key 可用时无缝升级为可拖拽地图、失败自动退回静态层。
-
----
 
 ## 五条典型走法
 
@@ -490,6 +407,8 @@ M1=求解器直用 时用这条，**不要套 A/B 的强判据**：
 | `amap/references/pitfalls.md` | 地图类问题按症状查：凭据 / 矩阵 / 图面 / 出图 / 无人机专有 |
 | `amap/assets/.env.example` | 高德三个 key 的字段名模板（`.env` 必须 gitignore） |
 | `references/交付规范.md` | Stage 7：结论分级、复现清单、验收 |
+| `references/工具手册.md` | 每个脚本的完整用法、输出格式、注意事项 |
+| `references/硬红线.md` | 35 条红线全文 + 哪几条由代码强制 |
 
 ---
 
