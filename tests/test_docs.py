@@ -49,6 +49,38 @@ def refs_in(path: Path) -> list[str]:
 
 
 class TestReferences(unittest.TestCase):
+    def test_description不超过1024字符(self) -> None:
+        """平台常见上限 1024；超了尾部的地图类触发词会被截断。"""
+        m = re.search(r"description: \|\n(.*?)\n(?=\w[\w-]*:)", SKILL.read_text(encoding="utf-8"), re.S)
+        self.assertIsNotNone(m, "frontmatter 里找不到 description")
+        n = len(m.group(1))
+        self.assertLessEqual(n, 1024, f"description {n} 字符，超过 1024 上限")
+        self.assertGreaterEqual(n, 600, f"description 只有 {n} 字符，触发词可能被删太多")
+
+    def test_description保留关键触发词(self) -> None:
+        m = re.search(r"description: \|\n(.*?)\n(?=\w[\w-]*:)", SKILL.read_text(encoding="utf-8"), re.S)
+        desc = m.group(1)
+        for kw in ("求解器直用", "amap", "无人机", "灵敏度", "复算", "不适用"):
+            self.assertIn(kw, desc, f"description 丢了关键触发词「{kw}」")
+
+    def test_端到端示例齐备(self) -> None:
+        """示例是「5 分钟判断值不值得用」的唯一入口，缺件就等于没有。"""
+        e2e = ROOT / "examples" / "e2e"
+        for f in ("run_demo.py", "model_weak.json", "model_strong.json",
+                  "solution.json", "rules.csv", "data/orders.csv"):
+            self.assertTrue((e2e / f).exists(), f"端到端示例缺 {f}")
+        docs = sorted(x.name for x in (e2e / "docs").glob("0*.md"))
+        self.assertEqual(len(docs), 8, f"示例阶段文档应 8 份，实为 {len(docs)}：{docs}")
+
+    def test_端到端示例真能跑通(self) -> None:
+        """跑一遍 run_demo.py：8 道门 + 33 条断言 + 全部工件，任何一步失败即红。"""
+        r = subprocess.run([sys.executable, str(ROOT / "examples" / "e2e" / "run_demo.py")],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=600)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
+        self.assertIn("端到端跑通", r.stdout)
+        self.assertIn("8 道门全部确认", r.stdout)
+
     def test_引用的文件都存在(self) -> None:
         for doc in (SKILL, README):
             miss = [r for r in refs_in(doc) if not exists(r)]
